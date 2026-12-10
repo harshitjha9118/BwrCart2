@@ -146,7 +146,7 @@ class AdminRepository(private val gateway: SupabaseGateway) {
                 apiKey = gateway.config.supabaseAnonKey,
                 bearer = bearer,
                 shopFilter = "eq.$shopId",
-                updates = mapOf("is_available" to inStock)
+                updates = mapOf("available" to inStock)
             )
         }
     }
