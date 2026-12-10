@@ -29,6 +29,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.Job
+import android.location.Location
+import android.os.SystemClock
 
 /**
  * Real Foreground GPS Tracking Service for BwrCart Delivery Partners.
@@ -40,6 +44,8 @@ class RiderLocationService : Service() {
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private lateinit var fusedClient: FusedLocationProviderClient
     private var locationCallback: LocationCallback? = null
+    @Volatile private var latestLocation: Location? = null
+    private var heartbeat: Job? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -80,29 +86,33 @@ class RiderLocationService : Service() {
 
         val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 10_000L)
             .setMinUpdateIntervalMillis(6_000L)
-            .setMinUpdateDistanceMeters(8f)
+            .setMinUpdateDistanceMeters(0f)
             .build()
 
         val callback = object : LocationCallback() {
             override fun onLocationResult(result: LocationResult) {
                 val loc = result.lastLocation ?: return
-                val app = application as? PartnerApplication ?: return
-                serviceScope.launch {
-                    app.repository.reportRiderStatus(
-                        isOnline = true,
-                        lat = loc.latitude,
-                        lng = loc.longitude,
-                        accuracy = loc.accuracy,
-                        heading = if (loc.hasBearing()) loc.bearing else null
-                    )
-                }
+                latestLocation = loc
             }
         }
         locationCallback = callback
         fusedClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
+        heartbeat = serviceScope.launch {
+            val app = application as? PartnerApplication ?: return@launch
+            while (true) {
+                val loc = latestLocation
+                if (loc != null && SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos < 60_000_000_000L) {
+                    app.repository.reportRiderStatus(true, loc.latitude, loc.longitude, loc.accuracy, null)
+                }
+                delay(15_000L)
+            }
+        }
     }
 
     private fun stopTrackingAndService() {
+        heartbeat?.cancel()
+        heartbeat = null
+        latestLocation = null
         locationCallback?.let { fusedClient.removeLocationUpdates(it) }
         locationCallback = null
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -128,6 +138,11 @@ class RiderLocationService : Service() {
             .setContentIntent(pi)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build()
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        // Keep the user-started foreground service running when the UI task is dismissed.
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onDestroy() {
