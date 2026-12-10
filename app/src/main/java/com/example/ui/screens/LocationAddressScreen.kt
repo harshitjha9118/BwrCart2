@@ -83,17 +83,19 @@ import com.example.ui.theme.BwrWhite
 import com.example.ui.theme.NonVegRed
 import com.example.ui.theme.VegGreen
 import com.example.ui.theme.VegGreenSoft
-import com.example.util.DetectedLocationResult
+import `in`.bwrcart.core.geo.RealGeocodedAddress
+import `in`.bwrcart.core.model.BoundaryPointDto
 import java.util.UUID
 
 @Composable
 fun LocationAddressScreen(
     savedAddresses: List<SavedAddress>,
     activeAddressId: String?,
+    boundaryPolygon: List<BoundaryPointDto>,
     detectingGps: Boolean,
     onBack: () -> Unit,
-    onDetectGps: ((DetectedLocationResult) -> Unit) -> Unit,
-    onReverseGeocodePin: (Double, Double, (DetectedLocationResult) -> Unit) -> Unit,
+    onDetectGps: ((RealGeocodedAddress, Boolean?) -> Unit) -> Unit,
+    onReverseGeocodePin: (Double, Double, (RealGeocodedAddress, Boolean?) -> Unit) -> Unit,
     onSaveAddress: (SavedAddress) -> Unit,
     onSelectAddress: (String) -> Unit,
     onDeleteAddress: (String) -> Unit
@@ -106,15 +108,14 @@ fun LocationAddressScreen(
     var houseNumber by remember { mutableStateOf(active?.houseNumber ?: "") }
     var street by remember { mutableStateOf(active?.street ?: "") }
     var landmark by remember { mutableStateOf(active?.landmark ?: "") }
-    var pinCode by remember { mutableStateOf(active?.pinCode ?: BaruaSagarGeo.DEFAULT_PIN) }
+    var pinCode by remember { mutableStateOf(active?.pinCode ?: "") }
     var selectedLabel by remember { mutableStateOf(active?.label ?: AddressLabel.HOME) }
     var formError by remember { mutableStateOf<String?>(null) }
 
-    val withinBoundary = remember(pinLat, pinLng, pinCode) {
-        BaruaSagarGeo.isWithinBaruaSagar(pinLat, pinLng, pinCode)
-    }
+    var withinBoundary by remember { mutableStateOf(active?.isWithinBoundary == true) }
 
-    val applyDetected: (DetectedLocationResult) -> Unit = { detected ->
+    val applyDetected: (RealGeocodedAddress, Boolean?) -> Unit = { detected, verified ->
+        withinBoundary = verified == true
         pinLat = detected.latitude
         pinLng = detected.longitude
         houseNumber = detected.houseNumber
@@ -224,6 +225,7 @@ fun LocationAddressScreen(
                     pinLat = pinLat,
                     pinLng = pinLng,
                     onPinMoved = { newLat, newLng ->
+                        withinBoundary = false
                         pinLat = newLat
                         pinLng = newLng
                         onReverseGeocodePin(newLat, newLng, applyDetected)
@@ -498,6 +500,7 @@ fun LocationAddressScreen(
                             }
                             IconButton(
                                 onClick = {
+                                    withinBoundary = addr.isWithinBoundary
                                     editingId = addr.id
                                     houseNumber = addr.houseNumber
                                     street = addr.street
