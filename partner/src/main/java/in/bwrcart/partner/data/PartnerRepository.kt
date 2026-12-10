@@ -155,12 +155,19 @@ class PartnerRepository(private val gateway: SupabaseGateway) {
 
     suspend fun advanceOrderStatus(orderId: String, nextStatus: String): ApiResult<OrderDto> {
         val service = gateway.api ?: return ApiResult.Error("Backend unavailable.")
-        return gateway.authorizedCall { bearer ->
+        val result = gateway.authorizedCall { bearer ->
             service.rpcAdvanceOrder(
                 apiKey = gateway.config.supabaseAnonKey,
                 bearer = bearer,
                 payload = AdvanceOrderRpcRequest(orderId = orderId, nextStatus = nextStatus)
             )
         }
+        val refreshed = gateway.authorizedCall { bearer ->
+            service.getOrders(gateway.config.supabaseAnonKey, bearer, idFilter = "eq.$orderId")
+        }
+        val order = (refreshed as? ApiResult.Success)?.data?.firstOrNull()
+        if (order != null && order.status.equals(nextStatus, ignoreCase = true)) return ApiResult.Success(order)
+        if (result is ApiResult.Error) return result
+        return ApiResult.Error("Order update could not be verified. Refresh before retrying.")
     }
 }
