@@ -112,16 +112,17 @@ fun LocationAddressScreen(
     var selectedLabel by remember { mutableStateOf(active?.label ?: AddressLabel.HOME) }
     var formError by remember { mutableStateOf<String?>(null) }
 
-    var withinBoundary by remember { mutableStateOf(active?.isWithinBoundary == true) }
+    var boundaryVerified by remember { mutableStateOf<Boolean?>(null) }
+    val withinBoundary = boundaryVerified == true
 
     val applyDetected: (RealGeocodedAddress, Boolean?) -> Unit = { detected, verified ->
-        withinBoundary = verified == true
+        boundaryVerified = verified
         pinLat = detected.latitude
         pinLng = detected.longitude
-        houseNumber = detected.houseNumber
-        street = detected.street
-        landmark = detected.landmark
-        pinCode = detected.pinCode
+        if (detected.houseNumber.isNotBlank()) houseNumber = detected.houseNumber
+        if (detected.street.isNotBlank()) street = detected.street
+        landmark = detected.landmark.takeUnless { it.contains("+") }.orEmpty()
+        if (detected.pinCode.matches(Regex("[0-9]{6}"))) pinCode = detected.pinCode
         formError = null
     }
 
@@ -129,6 +130,11 @@ fun LocationAddressScreen(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) {
         onDetectGps(applyDetected)
+    }
+
+    LaunchedEffect(Unit) {
+        if (active == null) permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+        else onReverseGeocodePin(pinLat, pinLng) { _, verified -> boundaryVerified = verified }
     }
 
     Column(
@@ -225,7 +231,7 @@ fun LocationAddressScreen(
                     pinLat = pinLat,
                     pinLng = pinLng,
                     onPinMoved = { newLat, newLng ->
-                        withinBoundary = false
+                        boundaryVerified = null
                         pinLat = newLat
                         pinLng = newLng
                         onReverseGeocodePin(newLat, newLng, applyDetected)
@@ -265,15 +271,17 @@ fun LocationAddressScreen(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = if (withinBoundary) "Delivery Available Here" else "Outside Barua Sagar Delivery Boundary",
+                                text = when (boundaryVerified) { true -> "Delivery Available Here"; false -> "Outside Barua Sagar Delivery Boundary"; null -> "Delivery area not yet verified" },
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = if (withinBoundary) VegGreen else NonVegRed
                             )
                             Text(
                                 text = if (withinBoundary) {
                                     "Pin (${String.format("%.4f", pinLat)}, ${String.format("%.4f", pinLng)}) is verified within Barua Sagar (PIN 284201)."
+                                } else if (boundaryVerified == false) {
+                                    "Selected pin is outside the configured delivery area."
                                 } else {
-                                    "BwrCart currently delivers exclusively inside Barua Sagar (PIN 284201). Select a location within the delivery area."
+                                    "Tap GPS or select a map pin. Saving will retry server verification."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = BwrCharcoal
@@ -393,7 +401,6 @@ fun LocationAddressScreen(
                                     houseNumber.isBlank() -> formError = "Enter your house, flat, or shop number."
                                     street.isBlank() -> formError = "Enter your street or locality in Barua Sagar."
                                     pinCode.length != 6 -> formError = "Enter a valid 6-digit PIN code (284201)."
-                                    !withinBoundary -> formError = "Pin or PIN code is outside Barua Sagar (284201) delivery zone."
                                     else -> {
                                         val address = SavedAddress(
                                             id = editingId ?: "addr_${UUID.randomUUID()}",
@@ -404,10 +411,9 @@ fun LocationAddressScreen(
                                             pinCode = pinCode.trim(),
                                             latitude = pinLat,
                                             longitude = pinLng,
-                                            isWithinBoundary = true
+                                            isWithinBoundary = withinBoundary
                                         )
                                         onSaveAddress(address)
-                                        editingId = null
                                     }
                                 }
                             },
@@ -500,7 +506,7 @@ fun LocationAddressScreen(
                             }
                             IconButton(
                                 onClick = {
-                                    withinBoundary = addr.isWithinBoundary
+                                    boundaryVerified = null
                                     editingId = addr.id
                                     houseNumber = addr.houseNumber
                                     street = addr.street
