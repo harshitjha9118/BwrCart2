@@ -1,4 +1,4 @@
-name: Build customer APK
+name: Build all BwrCart APKs
 on:
   push:
   workflow_dispatch:
@@ -20,9 +20,16 @@ jobs:
       - run: |
           printf '%s\n' 'SUPABASE_URL=https://drvnmwrgioobwhtcsccx.supabase.co' 'SUPABASE_ANON_KEY=sb_publishable_WChyPSv-EZQ2nj_Pxkw5iA_1eKua0sy' > .env
           chmod +x gradlew
-          ./gradlew assembleDebug
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -keystore debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          fi
+          cp app/google-services.json partner/google-services.json
+          cp app/google-services.json admin/google-services.json
+          ./gradlew :app:assembleDebug :partner:assembleDebug :admin:assembleDebug
       - run: |
           cp app/build/outputs/apk/debug/*.apk BwrCart.apk
-          gh release create "customer-${GITHUB_RUN_ID}" BwrCart.apk --title "BwrCart customer test APK" --prerelease --target "$GITHUB_SHA"
+          cp partner/build/outputs/apk/debug/*.apk BwrCartPartner.apk
+          cp admin/build/outputs/apk/debug/*.apk BwrCartAdmin.apk
+          gh release create "apps-${GITHUB_RUN_ID}" BwrCart.apk BwrCartPartner.apk BwrCartAdmin.apk --title "BwrCart three test APKs" --prerelease --target "$GITHUB_SHA"
         env:
           GH_TOKEN: ${{ github.token }}
