@@ -25,6 +25,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.ime
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -101,6 +107,8 @@ fun LocationAddressScreen(
     onSelectAddress: (String) -> Unit,
     onDeleteAddress: (String) -> Unit
 ) {
+    val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val fieldColors = OutlinedTextFieldDefaults.colors(focusedTextColor = BwrBlack, unfocusedTextColor = BwrBlack, cursorColor = BwrRed, focusedBorderColor = BwrRed)
     val active = savedAddresses.firstOrNull { it.id == activeAddressId } ?: savedAddresses.firstOrNull()
 
     var editingId by remember { mutableStateOf<String?>(null) }
@@ -143,6 +151,7 @@ fun LocationAddressScreen(
         modifier = Modifier
             .fillMaxSize()
             .background(BwrCanvas)
+            .imePadding()
     ) {
         // Top App Bar
         Surface(color = BwrWhite, shadowElevation = 2.dp) {
@@ -228,7 +237,7 @@ fun LocationAddressScreen(
             }
 
             // Interactive Barua Sagar Map with Adjustable Pin
-            item(key = "interactive_map") {
+            if (!keyboardVisible) item(key = "interactive_map") {
                 RealDeliveryMap(
                     pinLat = pinLat,
                     pinLng = pinLng,
@@ -253,7 +262,7 @@ fun LocationAddressScreen(
             }
 
             // Delivery Boundary Verification Banner
-            item(key = "boundary_status") {
+            if (!keyboardVisible) item(key = "boundary_status") {
                 Surface(
                     color = if (withinBoundary) VegGreenSoft else BwrRedSoft,
                     shape = RoundedCornerShape(12.dp),
@@ -340,6 +349,7 @@ fun LocationAddressScreen(
                         }
 
                         OutlinedTextField(
+                            colors = fieldColors,
                             value = houseNumber,
                             onValueChange = { houseNumber = it; formError = null },
                             label = { Text("House / Flat / Shop Number *") },
@@ -351,6 +361,7 @@ fun LocationAddressScreen(
                         )
 
                         OutlinedTextField(
+                            colors = fieldColors,
                             value = street,
                             onValueChange = { street = it; formError = null },
                             label = { Text("Street / Mohalla / Colony *") },
@@ -363,6 +374,7 @@ fun LocationAddressScreen(
 
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedTextField(
+                            colors = fieldColors,
                                 value = landmark,
                                 onValueChange = { landmark = it },
                                 label = { Text("Landmark") },
@@ -373,6 +385,7 @@ fun LocationAddressScreen(
                                     .testTag("input_landmark")
                             )
                             OutlinedTextField(
+                            colors = fieldColors,
                                 value = pinCode,
                                 onValueChange = { input ->
                                     val digits = input.filter { it.isDigit() }.take(6)
@@ -567,8 +580,8 @@ private fun RealDeliveryMap(pinLat: Double, pinLng: Double, onPinMoved: (Double,
  }); map.overlays.add(this) } }
  LaunchedEffect(pinLat,pinLng) { val point=GeoPoint(pinLat,pinLng); marker.position=point; map.controller.setCenter(point); map.invalidate() }
  DisposableEffect(map) { map.onResume(); onDispose { map.onPause(); map.onDetach() } }
- Box(modifier) {
- AndroidView(factory={map},modifier=Modifier.fillMaxSize())
+ Box(modifier.clipToBounds()) {
+ AndroidView(factory={map},modifier=Modifier.fillMaxSize().clipToBounds())
  Text("© OpenStreetMap contributors",modifier=Modifier.align(Alignment.BottomStart).background(BwrWhite).padding(3.dp),style=MaterialTheme.typography.labelSmall)
  Surface(modifier=Modifier.align(Alignment.TopEnd).padding(8.dp),shape=RoundedCornerShape(24.dp),color=BwrWhite) { IconButton(onClick=onRecenterClick){Icon(Icons.Rounded.MyLocation,"Current location",tint=BwrRed)} }
  }
