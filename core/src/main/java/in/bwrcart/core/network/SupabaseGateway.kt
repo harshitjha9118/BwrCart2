@@ -141,10 +141,15 @@ class SupabaseGateway(
                 refreshToken = refreshToken
             )
             sessionStorage.saveSession(session)
-            registerStoredPushTokenIfAvailable(session)
+            runCatching { registerStoredPushTokenIfAvailable(session) }
             ApiResult.Success(session)
         }.getOrElse {
-            ApiResult.Error("Network error while signing in. Please check your internet connection.")
+            if (it is kotlinx.coroutines.CancellationException) throw it
+            ApiResult.Error(when (it) {
+                is com.squareup.moshi.JsonDataException -> "Account response format mismatch. Contact BwrCart support."
+                is java.io.IOException -> "Unable to connect to BwrCart server. Check connection and retry."
+                else -> "Sign-in failed during account verification or session storage (${it.javaClass.simpleName})."
+            })
         }
     }
 
