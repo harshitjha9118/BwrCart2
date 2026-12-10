@@ -39,7 +39,7 @@ data class AuthSession(
 data class ProfileDto(
     val id: String = "",
     val role: String = "customer",
-    @Json(name = "name") val fullName: String = "",
+    @Json(name = "name") val fullName: String? = null,
     val email: String? = null,
     val phone: String? = null,
     @Json(name = "avatar_url") val avatarUrl: String? = null,
