@@ -1,6 +1,16 @@
 package com.example.ui.screens
 
 import android.Manifest
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberUpdatedState
+import org.osmdroid.views.MapView
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.overlay.Marker
+import org.osmdroid.views.overlay.MapEventsOverlay
+import org.osmdroid.events.MapEventsReceiver
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
@@ -61,7 +71,7 @@ import androidx.compose.ui.unit.dp
 import com.example.data.model.AddressLabel
 import com.example.data.model.BaruaSagarGeo
 import com.example.data.model.SavedAddress
-import com.example.ui.components.BaruaSagarInteractiveMap
+
 import com.example.ui.theme.BwrBlack
 import com.example.ui.theme.BwrBorder
 import com.example.ui.theme.BwrCanvas
@@ -94,8 +104,8 @@ fun LocationAddressScreen(
     var pinLat by remember { mutableDoubleStateOf(active?.latitude ?: BaruaSagarGeo.CENTER_LAT) }
     var pinLng by remember { mutableDoubleStateOf(active?.longitude ?: BaruaSagarGeo.CENTER_LNG) }
     var houseNumber by remember { mutableStateOf(active?.houseNumber ?: "") }
-    var street by remember { mutableStateOf(active?.street ?: "Main Bazar, Barua Sagar") }
-    var landmark by remember { mutableStateOf(active?.landmark ?: "Near Fort Road") }
+    var street by remember { mutableStateOf(active?.street ?: "") }
+    var landmark by remember { mutableStateOf(active?.landmark ?: "") }
     var pinCode by remember { mutableStateOf(active?.pinCode ?: BaruaSagarGeo.DEFAULT_PIN) }
     var selectedLabel by remember { mutableStateOf(active?.label ?: AddressLabel.HOME) }
     var formError by remember { mutableStateOf<String?>(null) }
@@ -107,6 +117,7 @@ fun LocationAddressScreen(
     val applyDetected: (DetectedLocationResult) -> Unit = { detected ->
         pinLat = detected.latitude
         pinLng = detected.longitude
+        houseNumber = detected.houseNumber
         street = detected.street
         landmark = detected.landmark
         pinCode = detected.pinCode
@@ -209,10 +220,9 @@ fun LocationAddressScreen(
 
             // Interactive Barua Sagar Map with Adjustable Pin
             item(key = "interactive_map") {
-                BaruaSagarInteractiveMap(
+                RealDeliveryMap(
                     pinLat = pinLat,
                     pinLng = pinLng,
-                    interactivePinSelection = true,
                     onPinMoved = { newLat, newLng ->
                         pinLat = newLat
                         pinLng = newLng
@@ -261,7 +271,7 @@ fun LocationAddressScreen(
                                 text = if (withinBoundary) {
                                     "Pin (${String.format("%.4f", pinLat)}, ${String.format("%.4f", pinLng)}) is verified within Barua Sagar (PIN 284201)."
                                 } else {
-                                    "BwrCart currently delivers exclusively inside Barua Sagar (PIN 284201). Move pin inside the green circle."
+                                    "BwrCart currently delivers exclusively inside Barua Sagar (PIN 284201). Select a location within the delivery area."
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = BwrCharcoal
@@ -521,4 +531,34 @@ fun LocationAddressScreen(
             }
         }
     }
+}
+
+@Composable
+private fun RealDeliveryMap(pinLat: Double, pinLng: Double, onPinMoved: (Double,Double)->Unit, onRecenterClick: ()->Unit, modifier: Modifier = Modifier) {
+ val context = LocalContext.current
+ val callback by rememberUpdatedState(onPinMoved)
+ val map = remember {
+   org.osmdroid.config.Configuration.getInstance().userAgentValue = context.packageName
+   MapView(context).apply {
+     setTileSource(org.osmdroid.tileprovider.tilesource.TileSourceFactory.MAPNIK)
+     setMultiTouchControls(true)
+     controller.setZoom(17.0)
+     overlays.add(MapEventsOverlay(object: MapEventsReceiver {
+       override fun singleTapConfirmedHelper(p:GeoPoint):Boolean { callback(p.latitude,p.longitude); return true }
+       override fun longPressHelper(p:GeoPoint):Boolean = singleTapConfirmedHelper(p)
+     }))
+   }
+ }
+ val marker = remember { Marker(map).apply { setAnchor(Marker.ANCHOR_CENTER,Marker.ANCHOR_BOTTOM); isDraggable=true; setOnMarkerDragListener(object:Marker.OnMarkerDragListener {
+ override fun onMarkerDrag(marker:Marker) {}
+ override fun onMarkerDragStart(marker:Marker) {}
+ override fun onMarkerDragEnd(marker:Marker) { callback(marker.position.latitude,marker.position.longitude) }
+ }); map.overlays.add(this) } }
+ LaunchedEffect(pinLat,pinLng) { val point=GeoPoint(pinLat,pinLng); marker.position=point; map.controller.setCenter(point); map.invalidate() }
+ DisposableEffect(map) { map.onResume(); onDispose { map.onPause(); map.onDetach() } }
+ Box(modifier) {
+ AndroidView(factory={map},modifier=Modifier.fillMaxSize())
+ Text("© OpenStreetMap contributors",modifier=Modifier.align(Alignment.BottomStart).background(BwrWhite).padding(3.dp),style=MaterialTheme.typography.labelSmall)
+ Surface(modifier=Modifier.align(Alignment.TopEnd).padding(8.dp),shape=RoundedCornerShape(24.dp),color=BwrWhite) { IconButton(onClick=onRecenterClick){Icon(Icons.Rounded.MyLocation,"Current location",tint=BwrRed)} }
+ }
 }
