@@ -89,6 +89,7 @@ import java.util.UUID
 
 @Composable
 fun LocationAddressScreen(
+    autoDetect: Boolean = true,
     savedAddresses: List<SavedAddress>,
     activeAddressId: String?,
     boundaryPolygon: List<BoundaryPointDto>,
@@ -128,13 +129,14 @@ fun LocationAddressScreen(
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) {
-        onDetectGps(applyDetected)
+    ) { permissions ->
+        if (permissions.values.any { it }) onDetectGps(applyDetected)
+        else formError = "Location permission denied. You can select a pin manually."
     }
 
     LaunchedEffect(Unit) {
-        if (active == null) permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-        else onReverseGeocodePin(pinLat, pinLng) { _, verified -> boundaryVerified = verified }
+        if (active == null && autoDetect) permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+        else if (active != null) onReverseGeocodePin(pinLat, pinLng) { _, verified -> boundaryVerified = verified }
     }
 
     Column(
