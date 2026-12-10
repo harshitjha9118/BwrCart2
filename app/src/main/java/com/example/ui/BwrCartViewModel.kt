@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import com.example.data.model.BaruaSagarGeo
 import com.example.data.model.BusinessHoursStatus
 import com.example.data.model.CartItem
+import com.example.data.model.LiveRiderLocation
 import com.example.data.model.NotificationPrefs
 import com.example.data.model.Order
 import com.example.data.model.Product
@@ -14,13 +15,13 @@ import com.example.data.model.QuickFilter
 import com.example.data.model.SavedAddress
 import com.example.data.model.ServiceTab
 import com.example.data.model.Store
+import com.example.data.model.StorefrontConfig
 import com.example.data.model.UserSession
-import com.example.data.repository.AuthResult
 import com.example.data.repository.BwrCartRepository
-import com.example.data.repository.PlaceOrderResult
-import com.example.util.DetectedLocationResult
-import com.example.util.LocationHelper
-import com.example.util.NetworkMonitor
+import `in`.bwrcart.core.geo.NetworkStatusMonitor
+import `in`.bwrcart.core.geo.RealGeocodedAddress
+import `in`.bwrcart.core.geo.RealLocationHelper
+import `in`.bwrcart.core.model.ApiResult
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -45,19 +46,36 @@ data class HomeFilterState(
     val selectedFilter: QuickFilter = QuickFilter.ALL,
     val searchQuery: String = "",
     val isInitialLoading: Boolean = true,
-    val isRefreshing: Boolean = false
+    val isRefreshing: Boolean = false,
+    val catalogError: String? = null
 )
 
 class BwrCartViewModel(
     private val repository: BwrCartRepository,
-    private val networkMonitor: NetworkMonitor,
-    private val locationHelper: LocationHelper
+    private val networkMonitor: NetworkStatusMonitor,
+    private val locationHelper: RealLocationHelper
 ) : ViewModel() {
 
     val promoBanners: List<PromoBanner> = repository.getPromoBanners()
-    val allStores: List<Store> = repository.getStores()
-    val allProducts: List<Product> = repository.getProducts()
     val isSupabaseConfigured: Boolean = repository.isSupabaseConfigured
+
+    private val _stores = MutableStateFlow<List<Store>>(emptyList())
+    val stores: StateFlow<List<Store>> = _stores.asStateFlow()
+
+    private val _products = MutableStateFlow<List<Product>>(emptyList())
+    val products: StateFlow<List<Product>> = _products.asStateFlow()
+
+    private val _storefrontConfig = MutableStateFlow(StorefrontConfig())
+    val storefrontConfig: StateFlow<StorefrontConfig> = _storefrontConfig.asStateFlow()
+
+    private val _orders = MutableStateFlow<List<Order>>(emptyList())
+    val orders: StateFlow<List<Order>> = _orders.asStateFlow()
+
+    private val _trackedOrder = MutableStateFlow<Order?>(null)
+    val trackedOrder: StateFlow<Order?> = _trackedOrder.asStateFlow()
+
+    private val _trackedRider = MutableStateFlow<LiveRiderLocation?>(null)
+    val trackedRider: StateFlow<LiveRiderLocation?> = _trackedRider.asStateFlow()
 
     private val _homeState = MutableStateFlow(HomeFilterState())
     val homeState: StateFlow<HomeFilterState> = _homeState.asStateFlow()
@@ -65,7 +83,7 @@ class BwrCartViewModel(
     private val _businessHours = MutableStateFlow(BaruaSagarGeo.currentBusinessHoursStatus())
     val businessHours: StateFlow<BusinessHoursStatus> = _businessHours.asStateFlow()
 
-    val isOnline: StateFlow<Boolean> = networkMonitor.observeOnlineState()
+    val isOnline: StateFlow<Boolean> = networkMonitor.observeOnline()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
 
     val cartItems: StateFlow<List<CartItem>> = repository.cartItems
@@ -80,9 +98,6 @@ class BwrCartViewModel(
     val activeAddress: StateFlow<SavedAddress?> = combine(savedAddresses, activeAddressId) { list, activeId ->
         list.firstOrNull { it.id == activeId } ?: list.firstOrNull()
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
-
-    val orders: StateFlow<List<Order>> = repository.orders
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     val userSession: StateFlow<UserSession> = repository.userSession
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserSession())
@@ -100,7 +115,6 @@ class BwrCartViewModel(
     val isSubmittingOrder: StateFlow<Boolean> = _isSubmittingOrder.asStateFlow()
 
     private val _checkoutIdempotencyKey = MutableStateFlow(UUID.randomUUID().toString())
-    val checkoutIdempotencyKey: StateFlow<String> = _checkoutIdempotencyKey.asStateFlow()
 
     private val _authLoading = MutableStateFlow(false)
     val authLoading: StateFlow<Boolean> = _authLoading.asStateFlow()
@@ -108,39 +122,84 @@ class BwrCartViewModel(
     private val _detectingGps = MutableStateFlow(false)
     val detectingGps: StateFlow<Boolean> = _detectingGps.asStateFlow()
 
-    private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 4)
+    private val _snackbarMessages = MutableSharedFlow<String>(extraBufferCapacity = 6)
     val snackbarMessages = _snackbarMessages.asSharedFlow()
 
     init {
-        viewModelScope.launch {
-            repository.ensureDefaultAddressesSeeded()
-            // Brief realistic skeleton shimmer on cold start
-            delay(550)
-            _homeState.update { it.copy(isInitialLoading = false) }
-        }
+        refreshCatalog(initial = true)
+        refreshOrders()
         viewModelScope.launch {
             while (true) {
                 delay(60_000L)
-                _businessHours.value = BaruaSagarGeo.currentBusinessHoursStatus()
+                val cfg = _storefrontConfig.value
+                _businessHours.value = BaruaSagarGeo.currentBusinessHoursStatus(cfg.openHourIst, cfg.closeHourIst)
+            }
+        }
+    }
+
+    fun refreshCatalog(initial: Boolean = false) {
+        viewModelScope.launch {
+            _homeState.update {
+                it.copy(
+                    isInitialLoading = initial,
+                    isRefreshing = !initial,
+                    catalogError = null
+                )
+            }
+            when (val res = repository.fetchLiveCatalog()) {
+                is ApiResult.Success -> {
+                    _stores.value = res.data.stores
+                    _products.value = res.data.products
+                    _storefrontConfig.value = res.data.config
+                    _businessHours.value = BaruaSagarGeo.currentBusinessHoursStatus(
+                        res.data.config.openHourIst,
+                        res.data.config.closeHourIst
+                    )
+                    _homeState.update { it.copy(isInitialLoading = false, isRefreshing = false, catalogError = null) }
+                }
+                is ApiResult.Error -> {
+                    _homeState.update { it.copy(isInitialLoading = false, isRefreshing = false, catalogError = res.message) }
+                }
+            }
+        }
+    }
+
+    fun refreshOrders() {
+        viewModelScope.launch {
+            when (val res = repository.fetchCustomerOrders()) {
+                is ApiResult.Success -> _orders.value = res.data
+                is ApiResult.Error -> if (!res.isAuthError) emitMessage(res.message)
+            }
+        }
+    }
+
+    fun pollTrackedOrderOnce(orderId: String) {
+        viewModelScope.launch {
+            when (val orderRes = repository.fetchSingleOrder(orderId)) {
+                is ApiResult.Success -> {
+                    _trackedOrder.value = orderRes.data
+                    val updatedList = _orders.value.toMutableList()
+                    orderRes.data?.let { fresh ->
+                        val idx = updatedList.indexOfFirst { it.id == fresh.id }
+                        if (idx >= 0) updatedList[idx] = fresh else updatedList.add(0, fresh)
+                        _orders.value = updatedList
+                    }
+                }
+                is ApiResult.Error -> Unit
+            }
+            when (val riderRes = repository.trackMyRider(orderId)) {
+                is ApiResult.Success -> _trackedRider.value = riderRes.data
+                is ApiResult.Error -> Unit
             }
         }
     }
 
     fun selectServiceTab(tab: ServiceTab) {
-        _homeState.update {
-            it.copy(
-                selectedServiceTab = tab,
-                selectedCategoryId = null,
-                selectedFilter = QuickFilter.ALL
-            )
-        }
+        _homeState.update { it.copy(selectedServiceTab = tab, selectedCategoryId = null, selectedFilter = QuickFilter.ALL) }
     }
 
     fun selectCategory(categoryId: String?) {
-        _homeState.update {
-            val toggled = if (it.selectedCategoryId == categoryId) null else categoryId
-            it.copy(selectedCategoryId = toggled)
-        }
+        _homeState.update { it.copy(selectedCategoryId = if (it.selectedCategoryId == categoryId) null else categoryId) }
     }
 
     fun selectBannerTarget(banner: PromoBanner) {
@@ -161,34 +220,21 @@ class BwrCartViewModel(
         _homeState.update { it.copy(searchQuery = query) }
     }
 
-    fun refreshHome() {
-        if (_homeState.value.isRefreshing) return
-        viewModelScope.launch {
-            _homeState.update { it.copy(isRefreshing = true) }
-            _businessHours.value = BaruaSagarGeo.currentBusinessHoursStatus()
-            delay(650)
-            _homeState.update { it.copy(isRefreshing = false) }
-            if (!isOnline.value) {
-                emitMessage("You are offline. Showing saved local catalog preview.")
-            }
-        }
-    }
+    fun getStoreById(storeId: String): Store? = _stores.value.firstOrNull { it.id == storeId }
 
-    fun getStoreById(storeId: String): Store? = repository.getStoreById(storeId)
-
-    fun getProductsForStore(storeId: String): List<Product> = repository.getProductsForStore(storeId)
-
-    fun observeOrder(orderId: String) = repository.observeOrderById(orderId)
+    fun getProductsForStore(storeId: String): List<Product> =
+        _products.value.filter { it.storeId == storeId }
 
     fun addProductToCart(product: Product) {
+        if (!product.isAvailable) {
+            emitMessage("${product.name} is currently out of stock.")
+            return
+        }
         viewModelScope.launch {
             val added = repository.addOrIncrementCartItem(product, clearExistingDifferentStore = false)
             if (!added) {
-                val existingStoreName = cartItems.value.firstOrNull()?.storeName ?: "another store"
-                _storeSwitchPrompt.value = StoreSwitchPrompt(
-                    currentStoreName = existingStoreName,
-                    pendingProduct = product
-                )
+                val existingStoreName = cartItems.value.firstOrNull()?.storeName ?: "another shop"
+                _storeSwitchPrompt.value = StoreSwitchPrompt(existingStoreName, product)
             }
         }
     }
@@ -207,58 +253,71 @@ class BwrCartViewModel(
     }
 
     fun updateCartQuantity(productId: String, delta: Int) {
-        viewModelScope.launch {
-            repository.updateCartQuantity(productId, delta)
-        }
+        viewModelScope.launch { repository.updateCartQuantity(productId, delta) }
     }
 
     fun removeCartItem(productId: String) {
-        viewModelScope.launch {
-            repository.removeCartItem(productId)
-        }
+        viewModelScope.launch { repository.removeCartItem(productId) }
     }
 
     fun toggleFavoriteStore(storeId: String) {
-        viewModelScope.launch {
-            repository.toggleFavoriteStore(storeId)
-        }
+        viewModelScope.launch { repository.toggleFavoriteStore(storeId) }
     }
 
-    fun detectGpsLocation(onResult: (DetectedLocationResult) -> Unit) {
+    fun detectRealGpsLocation(onResult: (RealGeocodedAddress, Boolean?) -> Unit) {
         viewModelScope.launch {
             _detectingGps.value = true
-            val result = locationHelper.detectCurrentLocation()
+            val loc = locationHelper.fetchCurrentGpsLocation()
+            if (loc == null) {
+                _detectingGps.value = false
+                emitMessage("Unable to obtain GPS fix. Enable location services or tap your location on the map.")
+                return@launch
+            }
+            val geocoded = locationHelper.reverseGeocodeExact(loc.latitude, loc.longitude, hasGpsFix = true)
+            val serverCheck = repository.verifyDeliveryBoundaryServer(loc.latitude, loc.longitude)
+            val within = (serverCheck as? ApiResult.Success)?.data
             _detectingGps.value = false
-            onResult(result)
-            emitMessage(result.sourceNote)
+            onResult(geocoded, within)
         }
     }
 
-    fun reverseGeocodePin(lat: Double, lng: Double, onResult: (DetectedLocationResult) -> Unit) {
+    fun reverseGeocodeAndVerifyPin(lat: Double, lng: Double, onResult: (RealGeocodedAddress, Boolean?) -> Unit) {
         viewModelScope.launch {
-            val result = locationHelper.reverseGeocode(lat, lng)
-            onResult(result)
+            val geocoded = locationHelper.reverseGeocodeExact(lat, lng, hasGpsFix = false)
+            val serverCheck = repository.verifyDeliveryBoundaryServer(lat, lng)
+            val within = (serverCheck as? ApiResult.Success)?.data
+            onResult(geocoded, within)
         }
     }
 
     fun saveAddress(address: SavedAddress, onSaved: () -> Unit = {}) {
         viewModelScope.launch {
-            repository.saveAddress(address, selectImmediately = true)
-            emitMessage("Address saved for Barua Sagar (${address.pinCode})")
+            val serverCheck = repository.verifyDeliveryBoundaryServer(address.latitude, address.longitude)
+            val verifiedWithin = when (serverCheck) {
+                is ApiResult.Success -> serverCheck.data
+                is ApiResult.Error -> {
+                    emitMessage(serverCheck.message)
+                    return@launch
+                }
+            }
+            if (!verifiedWithin) {
+                emitMessage("This pin is outside the Barua Sagar delivery boundary.")
+                return@launch
+            }
+            repository.saveAddress(address.copy(isWithinBoundary = true), selectImmediately = true)
+            emitMessage("Address saved")
             onSaved()
         }
     }
 
     fun selectAddress(addressId: String) {
-        viewModelScope.launch {
-            repository.selectAddress(addressId)
-        }
+        viewModelScope.launch { repository.selectAddress(addressId) }
     }
 
     fun deleteAddress(addressId: String) {
         viewModelScope.launch {
             repository.deleteAddress(addressId)
-            emitMessage("Address removed")
+            emitMessage("Address deleted")
         }
     }
 
@@ -273,22 +332,27 @@ class BwrCartViewModel(
         onSuccess: (Order) -> Unit
     ) {
         if (_isSubmittingOrder.value) return
+        if (!userSession.value.isLoggedIn) {
+            emitMessage("Please sign in to your BwrCart account before placing an order.")
+            return
+        }
         viewModelScope.launch {
             _isSubmittingOrder.value = true
-            val result = repository.placeOrder(
+            val res = repository.placeOrderOnServer(
                 idempotencyKey = _checkoutIdempotencyKey.value,
                 address = address,
                 customerName = customerName,
                 customerPhone = customerPhone
             )
             _isSubmittingOrder.value = false
-            when (result) {
-                is PlaceOrderResult.Success -> {
+            when (res) {
+                is ApiResult.Success -> {
                     _checkoutIdempotencyKey.value = UUID.randomUUID().toString()
-                    onSuccess(result.order)
+                    refreshOrders()
+                    onSuccess(res.data)
                 }
-                is PlaceOrderResult.Error -> {
-                    emitMessage(result.message)
+                is ApiResult.Error -> {
+                    emitMessage(res.message)
                 }
             }
         }
@@ -296,33 +360,39 @@ class BwrCartViewModel(
 
     fun cancelOrder(orderId: String) {
         viewModelScope.launch {
-            val cancelled = repository.cancelOrderWithinWindow(orderId)
-            if (cancelled) {
-                emitMessage("Order cancelled within 60-second window")
-            } else {
-                emitMessage("Cancellation window (60s) has expired")
+            when (val res = repository.cancelOrderOnServer(orderId)) {
+                is ApiResult.Success -> {
+                    _trackedOrder.value = res.data
+                    refreshOrders()
+                    emitMessage("Order cancelled.")
+                }
+                is ApiResult.Error -> emitMessage(res.message)
             }
-        }
-    }
-
-    fun advanceOrderStatusDemo(orderId: String) {
-        viewModelScope.launch {
-            repository.advanceOrderStatusManually(orderId)
         }
     }
 
     fun submitReview(orderId: String, stars: Int, comment: String) {
         viewModelScope.launch {
-            repository.submitOrderReview(orderId, stars, comment)
-            emitMessage("Thank you for rating your order $stars/5!")
+            when (val res = repository.submitOrderReviewOnServer(orderId, stars, comment)) {
+                is ApiResult.Success -> {
+                    pollTrackedOrderOnce(orderId)
+                    refreshOrders()
+                    emitMessage("Review submitted ($stars/5).")
+                }
+                is ApiResult.Error -> emitMessage(res.message)
+            }
         }
     }
 
     fun reorder(order: Order, onDone: () -> Unit) {
         viewModelScope.launch {
-            repository.reorderFromPastOrder(order)
-            emitMessage("Items from ${order.storeName} added to your cart")
-            onDone()
+            val added = repository.reorderFromPastOrder(order, _products.value)
+            if (added) {
+                emitMessage("Available items added to your cart")
+                onDone()
+            } else {
+                emitMessage("Items from this past order are currently unavailable.")
+            }
         }
     }
 
@@ -333,11 +403,12 @@ class BwrCartViewModel(
             val res = repository.signIn(email, password)
             _authLoading.value = false
             when (res) {
-                is AuthResult.Success -> {
-                    emitMessage(res.message)
+                is ApiResult.Success -> {
+                    refreshOrders()
+                    emitMessage("Signed in as ${res.data.fullName.ifBlank { res.data.email }}")
                     onSuccess()
                 }
-                is AuthResult.Error -> emitMessage(res.message)
+                is ApiResult.Error -> emitMessage(res.message)
             }
         }
     }
@@ -349,11 +420,11 @@ class BwrCartViewModel(
             val res = repository.signUp(fullName, phone, email, password)
             _authLoading.value = false
             when (res) {
-                is AuthResult.Success -> {
-                    emitMessage(res.message)
+                is ApiResult.Success -> {
+                    emitMessage("Account created successfully.")
                     onSuccess()
                 }
-                is AuthResult.Error -> emitMessage(res.message)
+                is ApiResult.Error -> emitMessage(res.message)
             }
         }
     }
@@ -365,42 +436,35 @@ class BwrCartViewModel(
             val res = repository.sendPasswordReset(email)
             _authLoading.value = false
             when (res) {
-                is AuthResult.Success -> {
-                    emitMessage(res.message)
+                is ApiResult.Success -> {
+                    emitMessage(res.data)
                     onSent()
                 }
-                is AuthResult.Error -> emitMessage(res.message)
+                is ApiResult.Error -> emitMessage(res.message)
             }
         }
     }
 
     fun updateProfile(fullName: String, phone: String) {
-        val cleanName = fullName.trim()
-        val cleanPhone = phone.filter { it.isDigit() }
-        if (cleanName.length < 2) {
-            emitMessage("Name must be at least 2 characters.")
-            return
-        }
-        if (cleanPhone.isNotEmpty() && cleanPhone.length != 10) {
-            emitMessage("Mobile number must be 10 digits.")
-            return
-        }
         viewModelScope.launch {
-            repository.updateCustomerProfile(cleanName, cleanPhone)
-            emitMessage("Profile updated")
+            when (val res = repository.updateCustomerProfile(fullName, phone)) {
+                is ApiResult.Success -> emitMessage("Profile updated")
+                is ApiResult.Error -> emitMessage(res.message)
+            }
         }
     }
 
     fun updateNotificationPrefs(prefs: NotificationPrefs) {
-        viewModelScope.launch {
-            repository.saveNotificationPrefs(prefs)
-        }
+        viewModelScope.launch { repository.saveNotificationPrefs(prefs) }
     }
 
     fun logout(onDone: () -> Unit) {
         viewModelScope.launch {
             repository.signOut()
-            emitMessage("Logged out securely")
+            _orders.value = emptyList()
+            _trackedOrder.value = null
+            _trackedRider.value = null
+            emitMessage("Signed out securely")
             onDone()
         }
     }
@@ -411,8 +475,8 @@ class BwrCartViewModel(
 
     class Factory(
         private val repository: BwrCartRepository,
-        private val networkMonitor: NetworkMonitor,
-        private val locationHelper: LocationHelper
+        private val networkMonitor: NetworkStatusMonitor,
+        private val locationHelper: RealLocationHelper
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {

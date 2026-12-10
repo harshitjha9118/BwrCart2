@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +25,6 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.outlined.FavoriteBorder
-import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.ExpandLess
 import androidx.compose.material.icons.rounded.ExpandMore
@@ -64,6 +62,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.data.model.CartItem
 import com.example.data.model.Product
 import com.example.data.model.Store
@@ -78,8 +77,8 @@ import com.example.ui.theme.BwrCharcoal
 import com.example.ui.theme.BwrHint
 import com.example.ui.theme.BwrMuted
 import com.example.ui.theme.BwrRed
-import com.example.ui.theme.BwrRedSoft
 import com.example.ui.theme.BwrWhite
+import com.example.ui.theme.NonVegRed
 import com.example.ui.theme.VegGreen
 import com.example.ui.theme.VegGreenSoft
 
@@ -119,42 +118,25 @@ fun StoreDetailScreen(
             .groupBy { it.menuSection }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(BwrCanvas)
-    ) {
+    Box(modifier = Modifier.fillMaxSize().background(BwrCanvas)) {
         LazyColumn(
-            contentPadding = PaddingValues(
-                bottom = if (totalCartItems > 0) 104.dp else 28.dp
-            ),
+            contentPadding = PaddingValues(bottom = if (totalCartItems > 0) 104.dp else 28.dp),
             modifier = Modifier.fillMaxSize()
         ) {
-            // Hero Cover Header
             item(key = "store_hero") {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(216.dp)
-                ) {
-                    Image(
-                        painter = painterResource(id = store.coverImageRes),
+                Box(modifier = Modifier.fillMaxWidth().height(216.dp)) {
+                    AsyncImage(
+                        model = store.remoteCoverUrl ?: store.coverImageRes,
+                        placeholder = painterResource(id = store.coverImageRes),
+                        error = painterResource(id = store.coverImageRes),
                         contentDescription = store.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(
-                                        Color.Black.copy(alpha = 0.55f),
-                                        Color.Transparent,
-                                        Color.Black.copy(alpha = 0.72f)
-                                    )
-                                )
-                            )
+                        modifier = Modifier.fillMaxSize().background(
+                            Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent, Color.Black.copy(alpha = 0.72f)))
+                        )
                     )
                     Row(
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -168,17 +150,10 @@ fun StoreDetailScreen(
                             onClick = onBack,
                             shape = CircleShape,
                             color = BwrWhite.copy(alpha = 0.94f),
-                            modifier = Modifier
-                                .size(40.dp)
-                                .testTag("store_back_btn")
+                            modifier = Modifier.size(40.dp).testTag("store_back_btn")
                         ) {
                             Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
-                                    contentDescription = "Back",
-                                    tint = BwrBlack,
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back", tint = BwrBlack, modifier = Modifier.size(20.dp))
                             }
                         }
                         Surface(
@@ -198,87 +173,31 @@ fun StoreDetailScreen(
                         }
                     }
 
-                    // Bottom Title Overlay
-                    Column(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .padding(16.dp)
-                    ) {
-                        Surface(
-                            color = BwrRed,
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
+                    Column(modifier = Modifier.align(Alignment.BottomStart).padding(16.dp)) {
+                        Surface(color = if (store.isOpen) VegGreen else NonVegRed, shape = RoundedCornerShape(6.dp)) {
                             Text(
-                                text = "SAMPLE PREVIEW CATALOG",
+                                text = if (store.isOpen) "OPEN FOR DELIVERY" else "CURRENTLY CLOSED",
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
                                 color = BwrWhite,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
                         Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = store.name,
-                            style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold),
-                            color = BwrWhite
-                        )
-                        Text(
-                            text = store.tags.joinToString(" • "),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = BwrWhite.copy(alpha = 0.9f)
-                        )
+                        Text(store.name, style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold), color = BwrWhite)
+                        Text(store.tags.joinToString(" • "), style = MaterialTheme.typography.bodySmall, color = BwrWhite.copy(alpha = 0.9f))
                     }
                 }
             }
 
-            // Store Info Card + Menu Search
             item(key = "store_info_and_search") {
-                Surface(
-                    color = BwrWhite,
-                    shadowElevation = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Rounded.LocationOn,
-                                    contentDescription = null,
-                                    tint = BwrRed,
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = store.locality,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = BwrCharcoal
-                                )
-                            }
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Rounded.AccessTime,
-                                    contentDescription = null,
-                                    tint = VegGreen,
-                                    modifier = Modifier.size(15.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = store.deliveryEstimateText,
-                                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = VegGreen
-                                )
-                            }
+                Surface(color = BwrWhite, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = BwrRed, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(store.address.ifBlank { store.locality }, style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold), color = BwrCharcoal)
                         }
-
                         Spacer(modifier = Modifier.height(10.dp))
-
-                        // Search within menu + Veg toggle
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -288,76 +207,38 @@ fun StoreDetailScreen(
                                 shape = RoundedCornerShape(11.dp),
                                 color = BwrCanvas,
                                 border = BorderStroke(1.dp, BwrBorder),
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(42.dp)
+                                modifier = Modifier.weight(1f).height(42.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 10.dp)
+                                    modifier = Modifier.fillMaxSize().padding(horizontal = 10.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Search,
-                                        contentDescription = "Search menu",
-                                        tint = BwrMuted,
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Icon(Icons.Rounded.Search, contentDescription = "Search menu", tint = BwrMuted, modifier = Modifier.size(18.dp))
                                     Spacer(modifier = Modifier.width(6.dp))
-                                    Box(
-                                        contentAlignment = Alignment.CenterStart,
-                                        modifier = Modifier.weight(1f)
-                                    ) {
-                                        if (menuSearch.isEmpty()) {
-                                            Text(
-                                                text = "Search in menu…",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = BwrHint
-                                            )
-                                        }
+                                    Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.weight(1f)) {
+                                        if (menuSearch.isEmpty()) Text("Search in menu…", style = MaterialTheme.typography.bodySmall, color = BwrHint)
                                         BasicTextField(
                                             value = menuSearch,
                                             onValueChange = { menuSearch = it },
                                             singleLine = true,
                                             textStyle = MaterialTheme.typography.bodyMedium.copy(color = BwrBlack),
                                             cursorBrush = SolidColor(BwrRed),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .testTag("store_menu_search_input")
+                                            modifier = Modifier.fillMaxWidth()
                                         )
                                     }
                                     if (menuSearch.isNotEmpty()) {
-                                        IconButton(
-                                            onClick = { menuSearch = "" },
-                                            modifier = Modifier.size(28.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Close,
-                                                contentDescription = "Clear menu search",
-                                                tint = BwrMuted,
-                                                modifier = Modifier.size(16.dp)
-                                            )
+                                        IconButton(onClick = { menuSearch = "" }, modifier = Modifier.size(28.dp)) {
+                                            Icon(Icons.Rounded.Close, contentDescription = "Clear", tint = BwrMuted, modifier = Modifier.size(16.dp))
                                         }
                                     }
                                 }
                             }
-
                             if (!store.isPureVeg) {
                                 FilterChip(
                                     selected = vegOnly,
                                     onClick = { vegOnly = !vegOnly },
                                     label = { Text("Veg Only", style = MaterialTheme.typography.labelSmall) },
-                                    colors = FilterChipDefaults.filterChipColors(
-                                        selectedContainerColor = VegGreenSoft,
-                                        selectedLabelColor = VegGreen
-                                    ),
-                                    border = FilterChipDefaults.filterChipBorder(
-                                        enabled = true,
-                                        selected = vegOnly,
-                                        borderColor = BwrBorder,
-                                        selectedBorderColor = VegGreen
-                                    ),
+                                    colors = FilterChipDefaults.filterChipColors(selectedContainerColor = VegGreenSoft, selectedLabelColor = VegGreen),
                                     shape = RoundedCornerShape(10.dp)
                                 )
                             }
@@ -370,13 +251,8 @@ fun StoreDetailScreen(
                 item(key = "menu_empty") {
                     EmptyStateView(
                         icon = Icons.Rounded.Search,
-                        title = "No matching items",
-                        subtitle = "No items matched \"$menuSearch\" in this store.",
-                        ctaLabel = "Clear Search",
-                        onCtaClick = {
-                            menuSearch = ""
-                            vegOnly = false
-                        }
+                        title = "No items available",
+                        subtitle = "Products added to this shop in BwrCart Admin will appear here automatically."
                     )
                 }
             } else {
@@ -385,49 +261,32 @@ fun StoreDetailScreen(
                     item(key = "section_$sectionTitle") {
                         Surface(
                             color = BwrWhite,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 10.dp)
-                                .clickable { collapsedSections[sectionTitle] = !isCollapsed }
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp).clickable { collapsedSections[sectionTitle] = !isCollapsed }
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
                             ) {
-                                Text(
-                                    text = "$sectionTitle (${sectionProducts.size})",
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                    color = BwrBlack
-                                )
-                                Icon(
-                                    imageVector = if (isCollapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess,
-                                    contentDescription = "Toggle section",
-                                    tint = BwrCharcoal
-                                )
+                                Text("$sectionTitle (${sectionProducts.size})", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = BwrBlack)
+                                Icon(if (isCollapsed) Icons.Rounded.ExpandMore else Icons.Rounded.ExpandLess, contentDescription = "Toggle", tint = BwrCharcoal)
                             }
                         }
                     }
-
                     if (!isCollapsed) {
                         items(sectionProducts, key = { it.id }) { product ->
                             Surface(color = BwrWhite) {
                                 Column {
-                                    ProductMenuRow(
+                                    LiveProductMenuRow(
                                         product = product,
+                                        storeOpen = store.isOpen,
                                         quantity = cartQtyMap[product.id] ?: 0,
                                         onOpenDetails = { selectedProductForSheet = product },
                                         onAdd = { onAddProduct(product) },
                                         onIncrement = { onUpdateCartQty(product.id, +1) },
                                         onDecrement = { onUpdateCartQty(product.id, -1) }
                                     )
-                                    HorizontalDivider(
-                                        color = BwrBorder,
-                                        thickness = 0.7.dp,
-                                        modifier = Modifier.padding(horizontal = 16.dp)
-                                    )
+                                    HorizontalDivider(color = BwrBorder, thickness = 0.7.dp, modifier = Modifier.padding(horizontal = 16.dp))
                                 }
                             }
                         }
@@ -436,21 +295,17 @@ fun StoreDetailScreen(
             }
         }
 
-        // Floating Cart Summary Bar
         if (totalCartItems > 0) {
             FloatingCartSummaryBar(
                 itemCount = totalCartItems,
                 subtotalInr = cartSubtotal,
                 storeName = cartItems.firstOrNull()?.storeName ?: store.name,
                 onViewCart = onViewCart,
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
+                modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding()
             )
         }
     }
 
-    // Product Details Bottom Sheet
     val detailProduct = selectedProductForSheet
     if (detailProduct != null) {
         val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
@@ -462,88 +317,43 @@ fun StoreDetailScreen(
             shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
         ) {
             Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 18.dp)
-                    .padding(bottom = 20.dp)
+                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(horizontal = 18.dp).padding(bottom = 20.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(190.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                ) {
-                    Image(
-                        painter = painterResource(id = detailProduct.imageRes),
+                Box(modifier = Modifier.fillMaxWidth().height(190.dp).clip(RoundedCornerShape(16.dp))) {
+                    AsyncImage(
+                        model = detailProduct.remoteImageUrl ?: detailProduct.fallbackImageRes,
+                        placeholder = painterResource(id = detailProduct.fallbackImageRes),
+                        error = painterResource(id = detailProduct.fallbackImageRes),
                         contentDescription = detailProduct.name,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.fillMaxSize()
                     )
-                    Surface(
-                        color = BwrWhite.copy(alpha = 0.92f),
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(10.dp)
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
-                            VegNonVegIndicator(isVeg = detailProduct.isVeg, size = 14.dp)
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (detailProduct.isVeg) "Vegetarian • Sample Preview" else "Non-Veg • Sample Preview",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = BwrBlack
-                            )
-                        }
-                    }
                 }
                 Spacer(modifier = Modifier.height(14.dp))
-                Text(
-                    text = detailProduct.name,
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = BwrBlack
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    VegNonVegIndicator(isVeg = detailProduct.isVeg, size = 15.dp)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(detailProduct.name, style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold), color = BwrBlack)
+                }
                 Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "${detailProduct.packInfo}  •  ${detailProduct.menuSection}",
-                    style = MaterialTheme.typography.labelMedium,
-                    color = BwrMuted
-                )
+                Text("${detailProduct.packInfo.ifBlank { detailProduct.menuSection }}", style = MaterialTheme.typography.labelMedium, color = BwrMuted)
                 Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = detailProduct.description,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = BwrCharcoal
-                )
+                Text(detailProduct.description.ifBlank { "Freshly fulfilled from ${store.name}." }, style = MaterialTheme.typography.bodyMedium, color = BwrCharcoal)
                 Spacer(modifier = Modifier.height(18.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Column {
-                        Text(
-                            text = "₹${detailProduct.samplePriceInr}",
-                            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = BwrBlack
-                        )
-                        Text(
-                            text = "Sample preview price • COD",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = BwrMuted
-                        )
-                    }
-                    if (qtyInCart > 0) {
+                    Text("₹${detailProduct.priceInr}", style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold), color = BwrBlack)
+                    if (!store.isOpen || !detailProduct.isAvailable) {
+                        Text("Unavailable", color = NonVegRed, style = MaterialTheme.typography.labelLarge)
+                    } else if (qtyInCart > 0) {
                         AddOrQuantityStepper(
                             quantity = qtyInCart,
                             onAdd = { onAddProduct(detailProduct) },
                             onIncrement = { onUpdateCartQty(detailProduct.id, +1) },
-                            onDecrement = { onUpdateCartQty(detailProduct.id, -1) },
-                            testTagPrefix = "sheet_${detailProduct.id}"
+                            onDecrement = { onUpdateCartQty(detailProduct.id, -1) }
                         )
                     } else {
                         Button(
@@ -552,14 +362,9 @@ fun StoreDetailScreen(
                                 selectedProductForSheet = null
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = BwrRed),
-                            shape = RoundedCornerShape(12.dp),
-                            contentPadding = PaddingValues(horizontal = 24.dp, vertical = 12.dp),
-                            modifier = Modifier.testTag("sheet_add_to_cart_btn")
+                            shape = RoundedCornerShape(12.dp)
                         ) {
-                            Text(
-                                text = "Add Item • ₹${detailProduct.samplePriceInr}",
-                                style = MaterialTheme.typography.labelLarge
-                            )
+                            Text("Add Item • ₹${detailProduct.priceInr}", style = MaterialTheme.typography.labelLarge)
                         }
                     }
                 }
@@ -569,8 +374,9 @@ fun StoreDetailScreen(
 }
 
 @Composable
-private fun ProductMenuRow(
+private fun LiveProductMenuRow(
     product: Product,
+    storeOpen: Boolean,
     quantity: Int,
     onOpenDetails: () -> Unit,
     onAdd: () -> Unit,
@@ -580,87 +386,42 @@ private fun ProductMenuRow(
     Row(
         verticalAlignment = Alignment.Top,
         horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpenDetails)
-            .padding(horizontal = 16.dp, vertical = 14.dp)
-            .testTag("product_row_${product.id}")
+        modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenDetails).padding(horizontal = 16.dp, vertical = 14.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 14.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                VegNonVegIndicator(isVeg = product.isVeg, size = 15.dp)
-                if (product.isRecommended) {
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Surface(
-                        color = BwrRedSoft,
-                        shape = RoundedCornerShape(5.dp)
-                    ) {
-                        Text(
-                            text = "Popular",
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = BwrRed,
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 1.dp)
-                        )
-                    }
-                }
-            }
+        Column(modifier = Modifier.weight(1f).padding(end = 14.dp)) {
+            VegNonVegIndicator(isVeg = product.isVeg, size = 15.dp)
             Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = product.name,
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                color = BwrBlack
-            )
+            Text(product.name, style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold), color = BwrBlack)
             Spacer(modifier = Modifier.height(3.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    text = "₹${product.samplePriceInr}",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = BwrBlack
-                )
-                Spacer(modifier = Modifier.width(6.dp))
-                Text(
-                    text = "• ${product.packInfo}",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = BwrMuted
-                )
+            Text("₹${product.priceInr}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold), color = BwrBlack)
+            if (product.description.isNotBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(product.description, style = MaterialTheme.typography.bodySmall, color = BwrMuted, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
-            Spacer(modifier = Modifier.height(6.dp))
-            Text(
-                text = product.description,
-                style = MaterialTheme.typography.bodySmall,
-                color = BwrMuted,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
-            )
+            if (!product.isAvailable) {
+                Spacer(modifier = Modifier.height(4.dp))
+                Text("Out of stock", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = NonVegRed)
+            }
         }
-
-        Box(
-            contentAlignment = Alignment.BottomCenter,
-            modifier = Modifier
-                .width(114.dp)
-                .height(114.dp)
-        ) {
-            Image(
-                painter = painterResource(id = product.imageRes),
+        Box(contentAlignment = Alignment.BottomCenter, modifier = Modifier.width(114.dp).height(114.dp)) {
+            AsyncImage(
+                model = product.remoteImageUrl ?: product.fallbackImageRes,
+                placeholder = painterResource(id = product.fallbackImageRes),
+                error = painterResource(id = product.fallbackImageRes),
                 contentDescription = product.name,
                 contentScale = ContentScale.Crop,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .size(102.dp)
-                    .clip(RoundedCornerShape(14.dp))
+                modifier = Modifier.align(Alignment.TopCenter).size(102.dp).clip(RoundedCornerShape(14.dp))
             )
-            AddOrQuantityStepper(
-                quantity = quantity,
-                onAdd = onAdd,
-                onIncrement = onIncrement,
-                onDecrement = onDecrement,
-                testTagPrefix = "menu_${product.id}",
-                modifier = Modifier.align(Alignment.BottomCenter)
-            )
+            if (storeOpen && product.isAvailable) {
+                AddOrQuantityStepper(
+                    quantity = quantity,
+                    onAdd = onAdd,
+                    onIncrement = onIncrement,
+                    onDecrement = onDecrement,
+                    testTagPrefix = "menu_${product.id}",
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
+            }
         }
     }
 }

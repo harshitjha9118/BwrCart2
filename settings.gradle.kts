@@ -24,4 +24,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "BwrCart"
 
+include(":core")
 include(":app")
+include(":partner")
+include(":admin")

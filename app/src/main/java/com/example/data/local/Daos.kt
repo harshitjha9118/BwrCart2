@@ -41,27 +41,3 @@ interface AddressDao {
     @Query("DELETE FROM saved_addresses WHERE id = :id")
     suspend fun deleteAddress(id: String)
 }
-
-@Dao
-interface OrderDao {
-    @Query("SELECT * FROM orders ORDER BY createdAtMillis DESC")
-    fun observeOrders(): Flow<List<OrderEntity>>
-
-    @Query("SELECT * FROM orders WHERE id = :orderId LIMIT 1")
-    fun observeOrderById(orderId: String): Flow<OrderEntity?>
-
-    @Query("SELECT * FROM orders WHERE id = :orderId LIMIT 1")
-    suspend fun getOrderById(orderId: String): OrderEntity?
-
-    @Query("SELECT * FROM orders WHERE idempotencyKey = :key LIMIT 1")
-    suspend fun getOrderByIdempotencyKey(key: String): OrderEntity?
-
-    @Insert(onConflict = OnConflictStrategy.REPLACE)
-    suspend fun upsertOrder(order: OrderEntity)
-
-    @Query("UPDATE orders SET status = :status, riderProgress = :progress, updatedAtMillis = :updatedAt WHERE id = :orderId")
-    suspend fun updateOrderStatus(orderId: String, status: String, progress: Float, updatedAt: Long)
-
-    @Query("UPDATE orders SET ratingStars = :stars, reviewComment = :comment, updatedAtMillis = :updatedAt WHERE id = :orderId")
-    suspend fun updateOrderReview(orderId: String, stars: Int, comment: String, updatedAt: Long)
-}

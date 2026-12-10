@@ -1,0 +1,164 @@
+package `in`.bwrcart.partner.service
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.app.Notification
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.Looper
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.google.android.gms.location.FusedLocationProviderClient
+import com.google.android.gms.location.LocationCallback
+import com.google.android.gms.location.LocationRequest
+import com.google.android.gms.location.LocationResult
+import com.google.android.gms.location.LocationServices
+import com.google.android.gms.location.Priority
+import `in`.bwrcart.partner.PartnerApplication
+import `in`.bwrcart.partner.PartnerMainActivity
+import `in`.bwrcart.partner.R
+import `in`.bwrcart.partner.notifications.PartnerNotificationHelper
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+/**
+ * Real Foreground GPS Tracking Service for BwrCart Delivery Partners.
+ * Continuously streams genuine FusedLocationProviderClient coordinates to Supabase via `report_rider` RPC.
+ * Stops cleanly when rider goes offline with no active delivery.
+ */
+class RiderLocationService : Service() {
+
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private lateinit var fusedClient: FusedLocationProviderClient
+    private var locationCallback: LocationCallback? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        fusedClient = LocationServices.getFusedLocationProviderClient(this)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopTrackingAndService()
+            return START_NOT_STICKY
+        }
+
+        val notification = buildTrackingNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, notification)
+        }
+
+        startRealLocationUpdates()
+        return START_STICKY
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun startRealLocationUpdates() {
+        val hasFine = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        val hasCoarse = ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED
+        if (!hasFine && !hasCoarse) {
+            stopTrackingAndService()
+            return
+        }
+
+        if (locationCallback != null) return
+
+        val request = LocationRequest.Builder(Priority.PRIORITY_HIGH_ACCURACY, 10_000L)
+            .setMinUpdateIntervalMillis(6_000L)
+            .setMinUpdateDistanceMeters(8f)
+            .build()
+
+        val callback = object : LocationCallback() {
+            override fun onLocationResult(result: LocationResult) {
+                val loc = result.lastLocation ?: return
+                val app = application as? PartnerApplication ?: return
+                serviceScope.launch {
+                    app.repository.reportRiderStatus(
+                        isOnline = true,
+                        lat = loc.latitude,
+                        lng = loc.longitude,
+                        accuracy = loc.accuracy,
+                        heading = if (loc.hasBearing()) loc.bearing else null
+                    )
+                }
+            }
+        }
+        locationCallback = callback
+        fusedClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
+    }
+
+    private fun stopTrackingAndService() {
+        locationCallback?.let { fusedClient.removeLocationUpdates(it) }
+        locationCallback = null
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun buildTrackingNotification(): Notification {
+        PartnerNotificationHelper.ensureChannels(this)
+        val openIntent = Intent(this, PartnerMainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pi = PendingIntent.getActivity(
+            this,
+            101,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(this, PartnerNotificationHelper.CHANNEL_LOCATION_TRACKING)
+            .setSmallIcon(R.drawable.ic_partner_notif)
+            .setContentTitle("BwrCart Partner Online")
+            .setContentText("Sharing live GPS location for Barua Sagar order dispatch")
+            .setOngoing(true)
+            .setContentIntent(pi)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .build()
+    }
+
+    override fun onDestroy() {
+        locationCallback?.let { fusedClient.removeLocationUpdates(it) }
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    companion object {
+        private const val NOTIFICATION_ID = 7001
+        private const val ACTION_START = "in.bwrcart.partner.ACTION_START_GPS"
+        private const val ACTION_STOP = "in.bwrcart.partner.ACTION_STOP_GPS"
+
+        fun start(context: Context) {
+            val intent = Intent(context, RiderLocationService::class.java).apply {
+                action = ACTION_START
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                context.startForegroundService(intent)
+            } else {
+                context.startService(intent)
+            }
+        }
+
+        fun stop(context: Context) {
+            val intent = Intent(context, RiderLocationService::class.java).apply {
+                action = ACTION_STOP
+            }
+            runCatching { context.startService(intent) }
+        }
+    }
+}

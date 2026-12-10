@@ -23,9 +23,7 @@ class SessionPreferences(private val context: Context) {
         val FULL_NAME = stringPreferencesKey("full_name")
         val EMAIL = stringPreferencesKey("email")
         val PHONE = stringPreferencesKey("phone")
-        val ACCESS_TOKEN = stringPreferencesKey("access_token")
         val IS_LOGGED_IN = booleanPreferencesKey("is_logged_in")
-        val IS_PREVIEW_SESSION = booleanPreferencesKey("is_preview_session")
         val ACTIVE_ADDRESS_ID = stringPreferencesKey("active_address_id")
         val FCM_TOKEN = stringPreferencesKey("fcm_token")
         val NOTIF_ORDERS = booleanPreferencesKey("notif_orders")
@@ -40,9 +38,7 @@ class SessionPreferences(private val context: Context) {
             fullName = prefs[Keys.FULL_NAME].orEmpty(),
             email = prefs[Keys.EMAIL].orEmpty(),
             phone = prefs[Keys.PHONE].orEmpty(),
-            accessToken = prefs[Keys.ACCESS_TOKEN].orEmpty(),
-            isLoggedIn = prefs[Keys.IS_LOGGED_IN] ?: false,
-            isPreviewSession = prefs[Keys.IS_PREVIEW_SESSION] ?: true
+            isLoggedIn = prefs[Keys.IS_LOGGED_IN] ?: false
         )
     }
 
@@ -76,9 +72,7 @@ class SessionPreferences(private val context: Context) {
             prefs[Keys.FULL_NAME] = session.fullName
             prefs[Keys.EMAIL] = session.email
             prefs[Keys.PHONE] = session.phone
-            prefs[Keys.ACCESS_TOKEN] = session.accessToken
             prefs[Keys.IS_LOGGED_IN] = session.isLoggedIn
-            prefs[Keys.IS_PREVIEW_SESSION] = session.isPreviewSession
         }
     }
 
@@ -92,7 +86,9 @@ class SessionPreferences(private val context: Context) {
     suspend fun clearSession() {
         context.bwrCartDataStore.edit { prefs ->
             prefs.remove(Keys.USER_ID)
-            prefs.remove(Keys.ACCESS_TOKEN)
+            prefs.remove(Keys.FULL_NAME)
+            prefs.remove(Keys.EMAIL)
+            prefs.remove(Keys.PHONE)
             prefs[Keys.IS_LOGGED_IN] = false
         }
     }

@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ErrorOutline
 import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.Login
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Phone
@@ -64,11 +65,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.example.data.model.BaruaSagarGeo
 import com.example.data.model.BusinessHoursStatus
 import com.example.data.model.CartItem
 import com.example.data.model.Order
 import com.example.data.model.SavedAddress
+import com.example.data.model.StorefrontConfig
 import com.example.data.model.UserSession
 import com.example.ui.theme.BwrBlack
 import com.example.ui.theme.BwrBorder
@@ -92,8 +93,10 @@ fun CheckoutScreen(
     activeAddress: SavedAddress?,
     userSession: UserSession,
     businessHours: BusinessHoursStatus,
+    storefrontConfig: StorefrontConfig,
     isSubmitting: Boolean,
     onBack: () -> Unit,
+    onOpenAuth: () -> Unit,
     onChangeAddress: () -> Unit,
     onSubmitOrder: (SavedAddress, String, String, (Order) -> Unit) -> Unit,
     onTrackOrder: (String) -> Unit,
@@ -109,7 +112,7 @@ fun CheckoutScreen(
     var confirmedOrder by remember { mutableStateOf<Order?>(null) }
 
     val subtotal = cartItems.sumOf { it.lineTotalInr }
-    val deliveryCharge = if (cartItems.isNotEmpty()) BaruaSagarGeo.DELIVERY_CHARGE_INR else 0
+    val deliveryCharge = if (cartItems.isNotEmpty()) storefrontConfig.deliveryFeeInr else 0
     val finalTotal = subtotal + deliveryCharge
 
     if (confirmedOrder != null) {
@@ -151,7 +154,7 @@ fun CheckoutScreen(
                         color = BwrBlack
                     )
                     Text(
-                        text = "Cash on Delivery • Barua Sagar (284201)",
+                        text = "Cash on Delivery • Barua Sagar, Jhansi",
                         style = MaterialTheme.typography.labelSmall,
                         color = BwrMuted
                     )
@@ -164,10 +167,53 @@ fun CheckoutScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier.weight(1f)
         ) {
-            // Business Hours Notice
+            // Login requirement banner if signed out
+            if (!userSession.isLoggedIn) {
+                item(key = "checkout_login_required") {
+                    Surface(
+                        color = BwrRedSoft,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, BwrRed.copy(alpha = 0.4f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.padding(14.dp)
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "Sign in required",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = BwrBlack
+                                )
+                                Text(
+                                    text = "Sign in to your BwrCart account to place and track your live Barua Sagar order.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = BwrCharcoal
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Button(
+                                onClick = onOpenAuth,
+                                colors = ButtonDefaults.buttonColors(containerColor = BwrRed),
+                                shape = RoundedCornerShape(10.dp),
+                                modifier = Modifier.testTag("checkout_signin_btn")
+                            ) {
+                                Icon(Icons.Rounded.Login, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Sign In", style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Business Hours & Storefront Availability Notice
             item(key = "checkout_hours") {
+                val canOrderNow = businessHours.isOpenNow && storefrontConfig.acceptingOrders
                 Surface(
-                    color = if (businessHours.isOpenNow) VegGreenSoft else BwrRedSoft,
+                    color = if (canOrderNow) VegGreenSoft else BwrRedSoft,
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -178,18 +224,18 @@ fun CheckoutScreen(
                         Icon(
                             imageVector = Icons.Rounded.AccessTime,
                             contentDescription = null,
-                            tint = if (businessHours.isOpenNow) VegGreen else BwrRed,
+                            tint = if (canOrderNow) VegGreen else BwrRed,
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(
-                            text = if (businessHours.isOpenNow) {
-                                "Barua Sagar delivery active • Service hours 6 AM – 10 PM IST"
-                            } else {
-                                "Currently outside 6 AM – 10 PM IST (${businessHours.currentIstFormatted}). Live dispatch opens at 6:00 AM IST; preview orders can still be tested."
+                            text = when {
+                                !storefrontConfig.acceptingOrders -> "BwrCart is temporarily paused by store operations."
+                                businessHours.isOpenNow -> "Barua Sagar delivery active • Service hours ${storefrontConfig.openHourIst}:00 AM – ${storefrontConfig.closeHourIst - 12}:00 PM IST"
+                                else -> "Currently outside service hours (${businessHours.currentIstFormatted}). Live delivery runs ${storefrontConfig.openHourIst}:00 AM – ${storefrontConfig.closeHourIst - 12}:00 PM IST."
                             },
                             style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
-                            color = if (businessHours.isOpenNow) VegGreen else BwrRed
+                            color = if (canOrderNow) VegGreen else BwrRed
                         )
                     }
                 }
@@ -237,7 +283,7 @@ fun CheckoutScreen(
 
                         if (activeAddress == null) {
                             Text(
-                                text = "No delivery address selected. Tap Select to pick your Barua Sagar location.",
+                                text = "No delivery address selected. Tap Select to pick your verified Barua Sagar location.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = NonVegRed
                             )
@@ -459,8 +505,13 @@ fun CheckoutScreen(
                     enabled = !isSubmitting && cartItems.isNotEmpty(),
                     onClick = {
                         when {
+                            !userSession.isLoggedIn -> {
+                                validationError = "Please sign in to place your order."
+                                onOpenAuth()
+                            }
+                            !storefrontConfig.acceptingOrders -> validationError = "BwrCart is temporarily not accepting orders."
                             activeAddress == null -> validationError = "Please select a delivery address in Barua Sagar."
-                            !activeAddress.isWithinBoundary -> validationError = "Selected address is outside Barua Sagar (PIN 284201)."
+                            !activeAddress.isWithinBoundary -> validationError = "Selected address is outside the Barua Sagar delivery boundary."
                             customerName.trim().length < 2 -> validationError = "Please enter customer name (at least 2 characters)."
                             customerPhone.length != 10 -> validationError = "Please enter a valid 10-digit mobile number."
                             else -> {
@@ -583,7 +634,7 @@ private fun OrderConfirmationView(
             )
             Spacer(modifier = Modifier.height(6.dp))
             Text(
-                text = "Order ${order.id} has been received by ${order.storeName.removePrefix("Sample: ")}.",
+                text = "Order ${order.id} has been sent to ${order.storeName} and dispatched to online Barua Sagar riders.",
                 style = MaterialTheme.typography.bodyMedium,
                 color = BwrMuted,
                 textAlign = TextAlign.Center

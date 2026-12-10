@@ -3,21 +3,23 @@ package com.example
 import android.app.Application
 import com.example.data.local.BwrCartDatabase
 import com.example.data.local.SessionPreferences
-import com.example.data.remote.SupabaseClientFactory
 import com.example.data.repository.BwrCartRepository
 import com.example.notifications.NotificationHelper
-import com.example.util.LocationHelper
-import com.example.util.NetworkMonitor
+import `in`.bwrcart.core.config.BackendConfig
+import `in`.bwrcart.core.geo.NetworkStatusMonitor
+import `in`.bwrcart.core.geo.RealLocationHelper
+import `in`.bwrcart.core.network.SupabaseGateway
+import `in`.bwrcart.core.security.SecureSessionStorage
 
 class BwrCartApplication : Application() {
 
     lateinit var repository: BwrCartRepository
         private set
 
-    lateinit var networkMonitor: NetworkMonitor
+    lateinit var networkMonitor: NetworkStatusMonitor
         private set
 
-    lateinit var locationHelper: LocationHelper
+    lateinit var locationHelper: RealLocationHelper
         private set
 
     override fun onCreate() {
@@ -26,17 +28,22 @@ class BwrCartApplication : Application() {
 
         val database = BwrCartDatabase.getInstance(this)
         val preferences = SessionPreferences(this)
-        val supabaseApi = SupabaseClientFactory.createIfConfigured()
+        val secureSession = SecureSessionStorage(this, keyAliasSuffix = "customer")
+        val backendConfig = BackendConfig(
+            supabaseUrl = BuildConfig.SUPABASE_URL,
+            supabaseAnonKey = BuildConfig.SUPABASE_ANON_KEY,
+            routingApiUrl = BuildConfig.ROUTING_API_URL
+        )
+        val gateway = SupabaseGateway(backendConfig, secureSession)
 
         repository = BwrCartRepository(
             appContext = applicationContext,
             cartDao = database.cartDao(),
             addressDao = database.addressDao(),
-            orderDao = database.orderDao(),
             sessionPreferences = preferences,
-            supabaseApi = supabaseApi
+            gateway = gateway
         )
-        networkMonitor = NetworkMonitor(this)
-        locationHelper = LocationHelper(this)
+        networkMonitor = NetworkStatusMonitor(this)
+        locationHelper = RealLocationHelper(this)
     }
 }

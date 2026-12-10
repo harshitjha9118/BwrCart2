@@ -8,16 +8,14 @@ import androidx.room.RoomDatabase
 @Database(
     entities = [
         CartItemEntity::class,
-        SavedAddressEntity::class,
-        OrderEntity::class
+        SavedAddressEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = false
 )
 abstract class BwrCartDatabase : RoomDatabase() {
     abstract fun cartDao(): CartDao
     abstract fun addressDao(): AddressDao
-    abstract fun orderDao(): OrderDao
 
     companion object {
         @Volatile
@@ -28,7 +26,7 @@ abstract class BwrCartDatabase : RoomDatabase() {
                 INSTANCE ?: Room.databaseBuilder(
                     context.applicationContext,
                     BwrCartDatabase::class.java,
-                    "bwrcart_local.db"
+                    "bwrcart_customer_local.db"
                 ).fallbackToDestructiveMigration(dropAllTables = true)
                     .build()
                     .also { INSTANCE = it }

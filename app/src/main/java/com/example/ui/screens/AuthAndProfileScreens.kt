@@ -170,7 +170,7 @@ fun AuthScreen(
                         text = if (isSupabaseConfigured) {
                             "Secured by Supabase Authentication"
                         } else {
-                            "Supabase Auth ready • Local preview session active"
+                            "Configure SUPABASE_ANON_KEY to connect live backend"
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = BwrMuted

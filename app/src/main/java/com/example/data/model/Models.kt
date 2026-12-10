@@ -1,13 +1,8 @@
 package com.example.data.model
 
 import androidx.annotation.DrawableRes
-import java.util.Calendar
-import java.util.TimeZone
-import kotlin.math.atan2
-import kotlin.math.cos
-import kotlin.math.pow
-import kotlin.math.sin
-import kotlin.math.sqrt
+import `in`.bwrcart.core.geo.GeoUtils
+import `in`.bwrcart.core.model.BoundaryPointDto
 
 enum class ServiceTab(val label: String) {
     FOOD("Food"),
@@ -32,10 +27,10 @@ enum class StoreCategory(
 enum class QuickFilter(val label: String) {
     ALL("All"),
     PURE_VEG("Pure Veg"),
-    FAST_DELIVERY("Under 30 mins"),
+    OPEN_NOW("Open Now"),
     SWEETS("Sweets"),
     STATIONERY("Stationery"),
-    UNDER_200("Budget Picks")
+    UNDER_200("Under ₹200")
 }
 
 data class PromoBanner(
@@ -56,16 +51,16 @@ data class Store(
     val primaryCategory: StoreCategory,
     val tags: List<String>,
     val locality: String,
-    val deliveryEstimateText: String,
-    val deliveryMinutesEstimate: Int,
+    val address: String,
+    val contactPhone: String?,
+    val isOpen: Boolean,
     val isPureVeg: Boolean,
     val availabilityLabel: String,
-    val sampleRatingLabel: String,
     @DrawableRes val coverImageRes: Int,
-    val remoteImageUrl: String? = null,
+    val remoteCoverUrl: String? = null,
+    val remoteLogoUrl: String? = null,
     val latitude: Double,
-    val longitude: Double,
-    val isSamplePreview: Boolean = true
+    val longitude: Double
 )
 
 data class Product(
@@ -76,13 +71,11 @@ data class Product(
     val menuSection: String,
     val description: String,
     val packInfo: String,
-    val samplePriceInr: Int,
+    val priceInr: Int,
     val isVeg: Boolean,
-    val isRecommended: Boolean,
     val isAvailable: Boolean,
-    @DrawableRes val imageRes: Int,
-    val remoteImageUrl: String? = null,
-    val isSamplePreview: Boolean = true
+    @DrawableRes val fallbackImageRes: Int,
+    val remoteImageUrl: String? = null
 )
 
 data class CartItem(
@@ -94,7 +87,8 @@ data class CartItem(
     val unitPriceInr: Int,
     val quantity: Int,
     val isVeg: Boolean,
-    @DrawableRes val imageRes: Int
+    val imageUrl: String?,
+    @DrawableRes val fallbackImageRes: Int
 ) {
     val lineTotalInr: Int get() = unitPriceInr * quantity
 }
@@ -122,25 +116,38 @@ data class SavedAddress(
             .joinToString(", ")
 
     val fullAddress: String
-        get() = buildString {
-            if (houseNumber.isNotBlank()) append(houseNumber).append(", ")
-            if (street.isNotBlank()) append(street).append(", ")
-            if (landmark.isNotBlank()) append("Near ").append(landmark).append(", ")
-            append("Barua Sagar, Jhansi - ").append(pinCode.ifBlank { BaruaSagarGeo.DEFAULT_PIN })
-        }
+        get() = listOfNotNull(
+            houseNumber.takeIf { it.isNotBlank() },
+            street.takeIf { it.isNotBlank() },
+            landmark.takeIf { it.isNotBlank() }?.let { "Near $it" },
+            pinCode.takeIf { it.isNotBlank() }?.let { "PIN $it" }
+        ).joinToString(", ")
 }
 
 enum class OrderStatus(val stepIndex: Int, val title: String, val subtitle: String) {
-    ACCEPTED(0, "Order Accepted", "Store confirmed your BwrCart order"),
-    PREPARING(1, "Preparing Order", "Carefully packing fresh items for you"),
-    READY(2, "Ready for Pickup", "Packed and awaiting your BwrCart rider"),
-    PICKED_UP(3, "Picked Up", "Rider is on the way to your location"),
-    DELIVERED(4, "Delivered", "Order delivered safely. Enjoy!"),
-    CANCELLED(-1, "Cancelled", "Order was cancelled within the 60s window");
+    PENDING(0, "Order Placed", "Sent to Barua Sagar store and eligible online riders"),
+    ACCEPTED(1, "Accepted", "Store confirmed your order"),
+    PREPARING(1, "Preparing", "Your order is being prepared and packed"),
+    READY(2, "Ready for Pickup", "Order packed and ready for rider pickup"),
+    ASSIGNED(2, "Rider Assigned", "A BwrCart rider accepted and is heading to the shop"),
+    ARRIVED_SHOP(2, "Rider at Shop", "Rider has reached the pickup store"),
+    PICKED_UP(3, "Picked Up", "Rider is on the way to your delivery location"),
+    DELIVERED(4, "Delivered", "Order delivered safely"),
+    CANCELLED(-1, "Cancelled", "Order was cancelled");
 
     companion object {
-        fun fromNameSafe(name: String): OrderStatus =
-            entries.firstOrNull { it.name == name } ?: ACCEPTED
+        fun fromBackend(status: String?): OrderStatus = when (status?.trim()?.lowercase()) {
+            "pending" -> PENDING
+            "accepted" -> ACCEPTED
+            "preparing" -> PREPARING
+            "ready" -> READY
+            "assigned" -> ASSIGNED
+            "arrived_shop" -> ARRIVED_SHOP
+            "picked_up" -> PICKED_UP
+            "delivered" -> DELIVERED
+            "cancelled" -> CANCELLED
+            else -> PENDING
+        }
     }
 }
 
@@ -152,15 +159,17 @@ data class OrderItemSnapshot(
     val isVeg: Boolean
 )
 
-data class RiderInfo(
-    val name: String,
-    val phone: String,
-    val vehicleNumber: String
+data class LiveRiderLocation(
+    val riderId: String,
+    val riderName: String,
+    val riderPhone: String,
+    val latitude: Double?,
+    val longitude: Double?,
+    val updatedAtIso: String?
 )
 
 data class Order(
     val id: String,
-    val idempotencyKey: String,
     val storeId: String,
     val storeName: String,
     val items: List<OrderItemSnapshot>,
@@ -174,12 +183,12 @@ data class Order(
     val storeLng: Double,
     val customerName: String,
     val customerPhone: String,
-    val paymentMethod: String = "Cash on Delivery",
+    val paymentMethod: String,
     val status: OrderStatus,
     val createdAtMillis: Long,
-    val updatedAtMillis: Long,
-    val riderProgress: Float = 0f,
-    val rider: RiderInfo,
+    val createdAtLabel: String,
+    val riderName: String?,
+    val riderPhone: String?,
     val ratingStars: Int? = null,
     val reviewComment: String? = null
 ) {
@@ -202,9 +211,7 @@ data class UserSession(
     val fullName: String = "",
     val email: String = "",
     val phone: String = "",
-    val accessToken: String = "",
-    val isLoggedIn: Boolean = false,
-    val isPreviewSession: Boolean = true
+    val isLoggedIn: Boolean = false
 )
 
 data class NotificationPrefs(
@@ -213,67 +220,32 @@ data class NotificationPrefs(
     val storeAnnouncementsEnabled: Boolean = false
 )
 
+data class StorefrontConfig(
+    val deliveryFeeInr: Int = 25,
+    val acceptingOrders: Boolean = true,
+    val openHourIst: Int = 6,
+    val closeHourIst: Int = 22,
+    val supportPhone: String = GeoUtils.DEFAULT_SUPPORT_PHONE,
+    val boundaryPolygon: List<BoundaryPointDto> = emptyList()
+)
+
 data class BusinessHoursStatus(
     val isOpenNow: Boolean,
     val currentIstFormatted: String,
-    val statusHeadline: String,
-    val hoursLabel: String = "6:00 AM – 10:00 PM IST"
+    val statusHeadline: String
 )
 
 object BaruaSagarGeo {
-    const val CENTER_LAT = 25.3778
-    const val CENTER_LNG = 78.7364
-    const val DEFAULT_PIN = "284201"
-    const val DELIVERY_RADIUS_KM = 6.5
-    const val SUPPORT_PHONE = "9118572113"
-    const val DELIVERY_CHARGE_INR = 25
+    const val CENTER_LAT = GeoUtils.BARUA_SAGAR_LAT
+    const val CENTER_LNG = GeoUtils.BARUA_SAGAR_LNG
+    const val SUPPORT_PHONE = GeoUtils.DEFAULT_SUPPORT_PHONE
 
-    // Approximate bounding box for interactive map canvas mapping
-    const val MIN_LAT = 25.3150
-    const val MAX_LAT = 25.4400
-    const val MIN_LNG = 78.6700
-    const val MAX_LNG = 78.8030
-
-    fun distanceKmFromCenter(lat: Double, lng: Double): Double {
-        val earthRadiusKm = 6371.0
-        val dLat = Math.toRadians(lat - CENTER_LAT)
-        val dLng = Math.toRadians(lng - CENTER_LNG)
-        val a = sin(dLat / 2).pow(2) +
-            cos(Math.toRadians(CENTER_LAT)) * cos(Math.toRadians(lat)) *
-            sin(dLng / 2).pow(2)
-        val c = 2 * atan2(sqrt(a), sqrt(1 - a))
-        return earthRadiusKm * c
-    }
-
-    fun isWithinBaruaSagar(lat: Double, lng: Double, pinCode: String? = null): Boolean {
-        val geoOk = distanceKmFromCenter(lat, lng) <= DELIVERY_RADIUS_KM
-        val cleanPin = pinCode?.trim().orEmpty()
-        val pinOk = cleanPin.isEmpty() || cleanPin == DEFAULT_PIN
-        return geoOk && pinOk
-    }
-
-    fun currentBusinessHoursStatus(): BusinessHoursStatus {
-        val ist = TimeZone.getTimeZone("Asia/Kolkata")
-        val cal = Calendar.getInstance(ist)
-        val hour24 = cal.get(Calendar.HOUR_OF_DAY)
-        val minute = cal.get(Calendar.MINUTE)
-        val isOpen = hour24 in 6..21 // 06:00 through 21:59 IST (closes at 10:00 PM IST)
-        val amPm = if (hour24 < 12) "AM" else "PM"
-        val hour12 = when {
-            hour24 == 0 -> 12
-            hour24 > 12 -> hour24 - 12
-            else -> hour24
-        }
-        val formattedTime = String.format("%d:%02d %s IST", hour12, minute, amPm)
-        val headline = if (isOpen) {
-            "Delivering now in Barua Sagar • Open till 10 PM IST"
-        } else {
-            "Closed now ($formattedTime) • Service hours 6 AM – 10 PM IST"
-        }
+    fun currentBusinessHoursStatus(openHour: Int = 6, closeHour: Int = 22): BusinessHoursStatus {
+        val ist = GeoUtils.istOperatingStatus(openHour, closeHour)
         return BusinessHoursStatus(
-            isOpenNow = isOpen,
-            currentIstFormatted = formattedTime,
-            statusHeadline = headline
+            isOpenNow = ist.isOpenNow,
+            currentIstFormatted = ist.currentIstTime,
+            statusHeadline = ist.summaryText
         )
     }
 }

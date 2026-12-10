@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Explore
 import androidx.compose.material.icons.outlined.Person
@@ -107,6 +106,9 @@ fun BwrCartApp(
     val snackbarHostState = remember { SnackbarHostState() }
 
     val homeState by viewModel.homeState.collectAsStateWithLifecycle()
+    val stores by viewModel.stores.collectAsStateWithLifecycle()
+    val products by viewModel.products.collectAsStateWithLifecycle()
+    val storefrontConfig by viewModel.storefrontConfig.collectAsStateWithLifecycle()
     val businessHours by viewModel.businessHours.collectAsStateWithLifecycle()
     val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
     val cartItems by viewModel.cartItems.collectAsStateWithLifecycle()
@@ -114,6 +116,8 @@ fun BwrCartApp(
     val activeAddressId by viewModel.activeAddressId.collectAsStateWithLifecycle()
     val activeAddress by viewModel.activeAddress.collectAsStateWithLifecycle()
     val orders by viewModel.orders.collectAsStateWithLifecycle()
+    val trackedOrder by viewModel.trackedOrder.collectAsStateWithLifecycle()
+    val trackedRider by viewModel.trackedRider.collectAsStateWithLifecycle()
     val userSession by viewModel.userSession.collectAsStateWithLifecycle()
     val notificationPrefs by viewModel.notificationPrefs.collectAsStateWithLifecycle()
     val favoriteStoreIds by viewModel.favoriteStoreIds.collectAsStateWithLifecycle()
@@ -252,11 +256,10 @@ fun BwrCartApp(
                             activeAddress = activeAddress,
                             businessHours = businessHours,
                             isOnline = isOnline,
-                            isSupabaseConfigured = viewModel.isSupabaseConfigured,
                             userSession = userSession,
                             promoBanners = viewModel.promoBanners,
-                            allStores = viewModel.allStores,
-                            allProducts = viewModel.allProducts,
+                            allStores = stores,
+                            allProducts = products,
                             cartItems = cartItems,
                             favoriteStoreIds = favoriteStoreIds,
                             onLocationClick = { navController.navigate(Routes.LOCATION) },
@@ -267,7 +270,7 @@ fun BwrCartApp(
                             onFilterSelected = viewModel::selectFilter,
                             onSearchQueryChange = viewModel::updateSearchQuery,
                             onVoiceSearchUnavailable = viewModel::emitMessage,
-                            onRefresh = viewModel::refreshHome,
+                            onRefresh = { viewModel.refreshCatalog(initial = false) },
                             onStoreClick = { storeId -> navController.navigate(Routes.storeDetail(storeId)) },
                             onToggleFavorite = viewModel::toggleFavoriteStore,
                             onAddProduct = viewModel::addProductToCart,
@@ -294,29 +297,36 @@ fun BwrCartApp(
                     arguments = listOf(navArgument("storeId") { type = NavType.StringType })
                 ) { backStackEntry ->
                     val storeId = backStackEntry.arguments?.getString("storeId").orEmpty()
-                    val store = viewModel.getStoreById(storeId) ?: viewModel.allStores.first()
-                    val storeProducts = remember(store.id) { viewModel.getProductsForStore(store.id) }
-                    StoreDetailScreen(
-                        store = store,
-                        products = storeProducts,
-                        cartItems = cartItems,
-                        isFavorite = store.id in favoriteStoreIds,
-                        onBack = { navController.popBackStack() },
-                        onToggleFavorite = { viewModel.toggleFavoriteStore(store.id) },
-                        onAddProduct = viewModel::addProductToCart,
-                        onUpdateCartQty = viewModel::updateCartQuantity,
-                        onViewCart = { navigateToTab(Routes.CART) }
-                    )
+                    val store = stores.firstOrNull { it.id == storeId }
+                    if (store != null) {
+                        val storeProducts = remember(store.id, products) { viewModel.getProductsForStore(store.id) }
+                        StoreDetailScreen(
+                            store = store,
+                            products = storeProducts,
+                            cartItems = cartItems,
+                            isFavorite = store.id in favoriteStoreIds,
+                            onBack = { navController.popBackStack() },
+                            onToggleFavorite = { viewModel.toggleFavoriteStore(store.id) },
+                            onAddProduct = viewModel::addProductToCart,
+                            onUpdateCartQty = viewModel::updateCartQuantity,
+                            onViewCart = { navigateToTab(Routes.CART) }
+                        )
+                    } else {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                            Text("Store not found or unavailable.", color = BwrMuted)
+                        }
+                    }
                 }
 
                 composable(Routes.LOCATION) {
                     LocationAddressScreen(
                         savedAddresses = savedAddresses,
                         activeAddressId = activeAddressId,
+                        boundaryPolygon = storefrontConfig.boundaryPolygon,
                         detectingGps = detectingGps,
                         onBack = { navController.popBackStack() },
-                        onDetectGps = viewModel::detectGpsLocation,
-                        onReverseGeocodePin = viewModel::reverseGeocodePin,
+                        onDetectGps = viewModel::detectRealGpsLocation,
+                        onReverseGeocodePin = viewModel::reverseGeocodeAndVerifyPin,
                         onSaveAddress = { address ->
                             viewModel.saveAddress(address) {
                                 navController.popBackStack()
@@ -330,6 +340,7 @@ fun BwrCartApp(
                 composable(Routes.CART) {
                     CartScreen(
                         cartItems = cartItems,
+                        deliveryFeeInr = storefrontConfig.deliveryFeeInr,
                         onUpdateQuantity = viewModel::updateCartQuantity,
                         onRemoveItem = viewModel::removeCartItem,
                         onAddMoreFromStore = { storeId -> navController.navigate(Routes.storeDetail(storeId)) },
@@ -348,8 +359,10 @@ fun BwrCartApp(
                         activeAddress = activeAddress,
                         userSession = userSession,
                         businessHours = businessHours,
+                        storefrontConfig = storefrontConfig,
                         isSubmitting = isSubmittingOrder,
                         onBack = { navController.popBackStack() },
+                        onOpenAuth = { navController.navigate(Routes.AUTH) },
                         onChangeAddress = { navController.navigate(Routes.LOCATION) },
                         onSubmitOrder = viewModel::submitOrder,
                         onTrackOrder = { orderId ->
@@ -368,6 +381,9 @@ fun BwrCartApp(
                 composable(Routes.ORDERS) {
                     OrdersHistoryScreen(
                         orders = orders,
+                        isLoggedIn = userSession.isLoggedIn,
+                        onRefreshOrders = viewModel::refreshOrders,
+                        onOpenAuth = { navController.navigate(Routes.AUTH) },
                         onTrackOrder = { orderId -> navController.navigate(Routes.orderTracking(orderId)) },
                         onReorder = { order ->
                             viewModel.reorder(order) {
@@ -384,15 +400,17 @@ fun BwrCartApp(
                     arguments = listOf(navArgument("orderId") { type = NavType.StringType })
                 ) { backStackEntry ->
                     val orderId = backStackEntry.arguments?.getString("orderId").orEmpty()
-                    val trackedOrder by remember(orderId) {
-                        viewModel.observeOrder(orderId)
-                    }.collectAsStateWithLifecycle(initialValue = orders.firstOrNull { it.id == orderId })
+                    val currentOrder = trackedOrder?.takeIf { it.id == orderId }
+                        ?: orders.firstOrNull { it.id == orderId }
 
                     OrderTrackingScreen(
-                        order = trackedOrder,
+                        orderId = orderId,
+                        order = currentOrder,
+                        liveRider = trackedRider,
+                        boundaryPolygon = storefrontConfig.boundaryPolygon,
                         onBack = { navController.popBackStack() },
+                        onPollTracking = viewModel::pollTrackedOrderOnce,
                         onCancelOrder = viewModel::cancelOrder,
-                        onAdvanceStagePreview = viewModel::advanceOrderStatusDemo,
                         onSubmitReview = viewModel::submitReview,
                         onReorder = { order ->
                             viewModel.reorder(order) {
@@ -442,7 +460,6 @@ fun BwrCartApp(
         }
     }
 
-    // Store Switch Cart Confirmation Dialog
     val switchPrompt = storeSwitchPrompt
     if (switchPrompt != null) {
         AlertDialog(
@@ -450,7 +467,7 @@ fun BwrCartApp(
             title = { Text("Replace cart items?") },
             text = {
                 Text(
-                    "Your cart currently contains items from ${switchPrompt.currentStoreName.removePrefix("Sample: ")}. Clear it and add ${switchPrompt.pendingProduct.name} from ${switchPrompt.pendingProduct.storeName.removePrefix("Sample: ")}?"
+                    "Your cart currently contains items from ${switchPrompt.currentStoreName}. Clear it and add ${switchPrompt.pendingProduct.name} from ${switchPrompt.pendingProduct.storeName}?"
                 )
             },
             confirmButton = {

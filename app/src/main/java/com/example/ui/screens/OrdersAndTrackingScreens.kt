@@ -4,7 +4,6 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,8 +28,8 @@ import androidx.compose.material.icons.rounded.Call
 import androidx.compose.material.icons.rounded.Cancel
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeliveryDining
-import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.ReceiptLong
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Star
 import androidx.compose.material.icons.rounded.StarBorder
@@ -62,9 +61,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.example.data.model.LiveRiderLocation
 import com.example.data.model.Order
 import com.example.data.model.OrderStatus
-import com.example.ui.components.BaruaSagarInteractiveMap
 import com.example.ui.components.EmptyStateView
 import com.example.ui.theme.BwrBlack
 import com.example.ui.theme.BwrBorder
@@ -77,22 +76,29 @@ import com.example.ui.theme.BwrSurfaceSubtle
 import com.example.ui.theme.BwrWhite
 import com.example.ui.theme.NonVegRed
 import com.example.ui.theme.StarAmber
-import com.example.ui.theme.StarAmberSoft
 import com.example.ui.theme.VegGreen
 import com.example.ui.theme.VegGreenSoft
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import `in`.bwrcart.core.model.BoundaryPointDto
+import `in`.bwrcart.core.ui.OsmMapMarker
+import `in`.bwrcart.core.ui.OsmMapView
+import `in`.bwrcart.core.ui.OsmPinStyle
 import kotlinx.coroutines.delay
 
 @Composable
 fun OrdersHistoryScreen(
     orders: List<Order>,
+    isLoggedIn: Boolean,
+    onRefreshOrders: () -> Unit,
+    onOpenAuth: () -> Unit,
     onTrackOrder: (String) -> Unit,
     onReorder: (Order) -> Unit,
     onBrowseExplore: () -> Unit,
     bottomContentPadding: Dp
 ) {
+    LaunchedEffect(isLoggedIn) {
+        if (isLoggedIn) onRefreshOrders()
+    }
+
     val activeOrders = remember(orders) {
         orders.filter { it.status != OrderStatus.DELIVERED && it.status != OrderStatus.CANCELLED }
     }
@@ -106,26 +112,50 @@ fun OrdersHistoryScreen(
             .background(BwrCanvas)
     ) {
         Surface(color = BwrWhite, shadowElevation = 2.dp) {
-            Column(
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
-                Text(
-                    text = "My Orders",
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
-                    color = BwrBlack
-                )
-                Text(
-                    text = "Track live Barua Sagar deliveries & reorder past favourites",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = BwrMuted
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "My Orders",
+                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = BwrBlack
+                    )
+                    Text(
+                        text = "Live Barua Sagar order status & history",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = BwrMuted
+                    )
+                }
+                if (isLoggedIn) {
+                    IconButton(onClick = onRefreshOrders, modifier = Modifier.testTag("orders_refresh_btn")) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "Refresh orders", tint = BwrBlack)
+                    }
+                }
             }
         }
 
-        if (orders.isEmpty()) {
+        if (!isLoggedIn) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(bottom = bottomContentPadding)
+            ) {
+                EmptyStateView(
+                    icon = Icons.Rounded.ReceiptLong,
+                    title = "Sign in to view your orders",
+                    subtitle = "Your live Barua Sagar deliveries, rider tracking, and past orders sync securely with your account.",
+                    ctaLabel = "Login / Sign Up",
+                    onCtaClick = onOpenAuth
+                )
+            }
+        } else if (orders.isEmpty()) {
             Box(
                 contentAlignment = Alignment.Center,
                 modifier = Modifier
@@ -199,7 +229,6 @@ private fun OrderHistoryCard(
     onTrack: () -> Unit,
     onReorder: () -> Unit
 ) {
-    val dateFormatter = remember { SimpleDateFormat("dd MMM, hh:mm a", Locale.getDefault()) }
     val statusBg = when (order.status) {
         OrderStatus.DELIVERED -> VegGreenSoft
         OrderStatus.CANCELLED -> BwrSurfaceSubtle
@@ -229,12 +258,12 @@ private fun OrderHistoryCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = order.storeName.removePrefix("Sample: "),
+                        text = order.storeName,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                         color = BwrBlack
                     )
                     Text(
-                        text = "${order.id}  •  ${dateFormatter.format(Date(order.createdAtMillis))}",
+                        text = "${order.id.take(12)}  •  ${order.createdAtLabel}",
                         style = MaterialTheme.typography.labelSmall,
                         color = BwrMuted
                     )
@@ -335,10 +364,13 @@ private fun OrderHistoryCard(
 
 @Composable
 fun OrderTrackingScreen(
+    orderId: String,
     order: Order?,
+    liveRider: LiveRiderLocation?,
+    boundaryPolygon: List<BoundaryPointDto>,
     onBack: () -> Unit,
+    onPollTracking: (String) -> Unit,
     onCancelOrder: (String) -> Unit,
-    onAdvanceStagePreview: (String) -> Unit,
     onSubmitReview: (String, Int, String) -> Unit,
     onReorder: (Order) -> Unit
 ) {
@@ -348,6 +380,15 @@ fun OrderTrackingScreen(
 
     var selectedStars by remember(order?.id) { mutableIntStateOf(order?.ratingStars ?: 5) }
     var reviewComment by remember(order?.id) { mutableStateOf(order?.reviewComment ?: "") }
+
+    // Poll live order status & real rider GPS every 8 seconds while active
+    LaunchedEffect(orderId, order?.status) {
+        onPollTracking(orderId)
+        while (order == null || (order.status != OrderStatus.DELIVERED && order.status != OrderStatus.CANCELLED)) {
+            delay(8_000L)
+            onPollTracking(orderId)
+        }
+    }
 
     LaunchedEffect(order?.id, order?.status) {
         while (order != null && order.canCancel(System.currentTimeMillis())) {
@@ -382,43 +423,77 @@ fun OrderTrackingScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = order?.id ?: "Order Tracking",
+                        text = order?.id?.take(14) ?: "Order Tracking",
                         style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
                         color = BwrBlack
                     )
                     Text(
-                        text = order?.storeName?.removePrefix("Sample: ") ?: "Loading order details…",
+                        text = order?.storeName ?: "Syncing live order status…",
                         style = MaterialTheme.typography.labelSmall,
                         color = BwrMuted
                     )
                 }
-                if (order != null && order.status != OrderStatus.DELIVERED && order.status != OrderStatus.CANCELLED) {
-                    TextButton(
-                        onClick = { onAdvanceStagePreview(order.id) },
-                        modifier = Modifier.testTag("advance_stage_btn")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.FastForward,
-                            contentDescription = "Advance status preview",
-                            tint = BwrRed,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text("Next Stage", color = BwrRed, style = MaterialTheme.typography.labelSmall)
-                    }
+                IconButton(
+                    onClick = { onPollTracking(orderId) },
+                    modifier = Modifier.testTag("tracking_refresh_btn")
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = "Refresh status", tint = BwrBlack)
                 }
             }
         }
 
         if (order == null) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
-                Text("Order not found.", color = BwrMuted)
+                Text("Loading live order details from server…", color = BwrMuted)
             }
             return
         }
 
         val canCancel = order.canCancel(nowMillis)
         val cancelSeconds = order.remainingCancelSeconds(nowMillis)
+
+        // Real OSM map markers: Shop, Customer, and real live rider GPS if available
+        val mapMarkers = remember(order, liveRider) {
+            buildList {
+                add(
+                    OsmMapMarker(
+                        id = "shop",
+                        lat = order.storeLat,
+                        lng = order.storeLng,
+                        title = order.storeName,
+                        snippet = "Pickup shop",
+                        style = OsmPinStyle.SHOP
+                    )
+                )
+                add(
+                    OsmMapMarker(
+                        id = "customer",
+                        lat = order.deliveryLat,
+                        lng = order.deliveryLng,
+                        title = "Delivery Address",
+                        snippet = order.addressSummary,
+                        style = OsmPinStyle.CUSTOMER
+                    )
+                )
+                if (liveRider?.latitude != null && liveRider.longitude != null &&
+                    order.status != OrderStatus.DELIVERED && order.status != OrderStatus.CANCELLED
+                ) {
+                    add(
+                        OsmMapMarker(
+                            id = "rider",
+                            lat = liveRider.latitude,
+                            lng = liveRider.longitude,
+                            title = liveRider.riderName.ifBlank { "BwrCart Rider" },
+                            snippet = "Live GPS location",
+                            style = OsmPinStyle.RIDER_LIVE
+                        )
+                    )
+                }
+            }
+        }
+
+        val mapCenterLat = liveRider?.latitude ?: order.deliveryLat
+        val mapCenterLng = liveRider?.longitude ?: order.deliveryLng
 
         LazyColumn(
             contentPadding = PaddingValues(16.dp),
@@ -427,19 +502,40 @@ fun OrderTrackingScreen(
                 .weight(1f)
                 .navigationBarsPadding()
         ) {
-            // Live Rider Tracking Map
+            // Real OpenStreetMap Live Tracking Map
             item(key = "live_rider_map") {
-                BaruaSagarInteractiveMap(
-                    pinLat = order.deliveryLat,
-                    pinLng = order.deliveryLng,
-                    interactivePinSelection = false,
-                    storeLat = order.storeLat,
-                    storeLng = order.storeLng,
-                    riderProgress = if (order.status == OrderStatus.CANCELLED) null else order.riderProgress,
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(210.dp)
-                )
+                        .height(220.dp)
+                ) {
+                    OsmMapView(
+                        centerLat = mapCenterLat,
+                        centerLng = mapCenterLng,
+                        zoomLevel = 15.0,
+                        markers = mapMarkers,
+                        polygonPoints = boundaryPolygon,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    Surface(
+                        color = BwrBlack.copy(alpha = 0.78f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .padding(10.dp)
+                    ) {
+                        Text(
+                            text = if (liveRider?.latitude != null) {
+                                "Live Rider GPS Active"
+                            } else {
+                                "Shop & Delivery Locations • OpenStreetMap"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = BwrWhite,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
             }
 
             // Live Status Timeline Card
@@ -460,21 +556,21 @@ fun OrderTrackingScreen(
 
                         if (order.status == OrderStatus.CANCELLED) {
                             Text(
-                                text = "This order was cancelled within the 60-second grace period. No charges apply.",
+                                text = "This order has been cancelled. No charges apply.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = BwrMuted
                             )
                         } else {
                             val timelineStates = listOf(
+                                OrderStatus.PENDING,
                                 OrderStatus.ACCEPTED,
-                                OrderStatus.PREPARING,
                                 OrderStatus.READY,
                                 OrderStatus.PICKED_UP,
                                 OrderStatus.DELIVERED
                             )
                             timelineStates.forEachIndexed { idx, step ->
                                 val completed = order.status.stepIndex > step.stepIndex
-                                val isCurrent = order.status == step
+                                val isCurrent = order.status.stepIndex == step.stepIndex
                                 Row(
                                     verticalAlignment = Alignment.Top,
                                     modifier = Modifier.fillMaxWidth()
@@ -514,14 +610,14 @@ fun OrderTrackingScreen(
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.padding(bottom = if (idx < timelineStates.lastIndex) 12.dp else 0.dp)) {
                                         Text(
-                                            text = step.title,
+                                            text = if (isCurrent) order.status.title else step.title,
                                             style = MaterialTheme.typography.titleSmall.copy(
                                                 fontWeight = if (isCurrent || completed) FontWeight.Bold else FontWeight.Medium
                                             ),
                                             color = if (isCurrent) BwrRed else if (completed) BwrBlack else BwrMuted
                                         )
                                         Text(
-                                            text = step.subtitle,
+                                            text = if (isCurrent) order.status.subtitle else step.subtitle,
                                             style = MaterialTheme.typography.bodySmall,
                                             color = BwrMuted
                                         )
@@ -579,9 +675,11 @@ fun OrderTrackingScreen(
                 }
             }
 
-            // Delivery Rider Contact Card
+            // Delivery Rider Contact Card (Real assigned rider only)
             if (order.status != OrderStatus.CANCELLED) {
                 item(key = "rider_card") {
+                    val assignedName = liveRider?.riderName?.takeIf { it.isNotBlank() } ?: order.riderName
+                    val assignedPhone = liveRider?.riderPhone?.takeIf { it.isNotBlank() } ?: order.riderPhone
                     Surface(
                         color = BwrWhite,
                         shape = RoundedCornerShape(16.dp),
@@ -609,33 +707,39 @@ fun OrderTrackingScreen(
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = order.rider.name,
+                                    text = assignedName ?: "Finding nearest rider",
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     color = BwrBlack
                                 )
                                 Text(
-                                    text = "BwrCart Rider • ${order.rider.vehicleNumber}",
+                                    text = if (assignedName != null) {
+                                        "Assigned BwrCart Delivery Partner"
+                                    } else {
+                                        "Dispatched automatically to online Barua Sagar riders"
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = BwrMuted
                                 )
                             }
-                            Button(
-                                onClick = {
-                                    val dial = Intent(Intent.ACTION_DIAL, Uri.parse("tel:${order.rider.phone}"))
-                                    runCatching { context.startActivity(dial) }
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = VegGreen),
-                                shape = RoundedCornerShape(10.dp),
-                                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                                modifier = Modifier.testTag("call_rider_btn")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Call,
-                                    contentDescription = "Call rider",
-                                    modifier = Modifier.size(16.dp)
-                                )
-                                Spacer(modifier = Modifier.width(5.dp))
-                                Text("Call", style = MaterialTheme.typography.labelMedium)
+                            if (!assignedPhone.isNullOrBlank()) {
+                                Button(
+                                    onClick = {
+                                        val dial = Intent(Intent.ACTION_DIAL, Uri.parse("tel:$assignedPhone"))
+                                        runCatching { context.startActivity(dial) }
+                                    },
+                                    colors = ButtonDefaults.buttonColors(containerColor = VegGreen),
+                                    shape = RoundedCornerShape(10.dp),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                    modifier = Modifier.testTag("call_rider_btn")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Call,
+                                        contentDescription = "Call rider",
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(5.dp))
+                                    Text("Call", style = MaterialTheme.typography.labelMedium)
+                                }
                             }
                         }
                     }
@@ -786,7 +890,7 @@ fun OrderTrackingScreen(
         AlertDialog(
             onDismissRequest = { showCancelConfirm = false },
             title = { Text("Cancel this order?") },
-            text = { Text("You are within the 60-second cancellation window. Are you sure you want to cancel ${targetOrder.id}?") },
+            text = { Text("You are within the 60-second cancellation window. Are you sure you want to cancel ${targetOrder.id.take(12)}?") },
             confirmButton = {
                 TextButton(
                     onClick = {

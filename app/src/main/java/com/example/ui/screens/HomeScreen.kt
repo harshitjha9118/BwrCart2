@@ -42,7 +42,6 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material.icons.rounded.SearchOff
 import androidx.compose.material.icons.rounded.ShoppingBasket
 import androidx.compose.material.icons.rounded.Storefront
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -69,8 +68,10 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.model.BusinessHoursStatus
 import com.example.data.model.CartItem
@@ -86,7 +87,6 @@ import com.example.ui.HomeFilterState
 import com.example.ui.components.AddOrQuantityStepper
 import com.example.ui.components.EmptyStateView
 import com.example.ui.components.OfflineNetworkBanner
-import com.example.ui.components.SamplePreviewNoticeBanner
 import com.example.ui.components.ShimmerSkeletonHome
 import com.example.ui.components.VegNonVegIndicator
 import com.example.ui.theme.BwrBlack
@@ -103,6 +103,7 @@ import com.example.ui.theme.GroceryEmerald
 import com.example.ui.theme.GroceryEmeraldSoft
 import com.example.ui.theme.VegGreen
 import com.example.ui.theme.VegGreenSoft
+import `in`.bwrcart.core.ui.CoreErrorBanner
 import kotlinx.coroutines.delay
 
 private data class CircularCategoryUi(
@@ -117,7 +118,6 @@ fun HomeScreen(
     activeAddress: SavedAddress?,
     businessHours: BusinessHoursStatus,
     isOnline: Boolean,
-    isSupabaseConfigured: Boolean,
     userSession: UserSession,
     promoBanners: List<PromoBanner>,
     allStores: List<Store>,
@@ -137,7 +137,7 @@ fun HomeScreen(
     onToggleFavorite: (String) -> Unit,
     onAddProduct: (Product) -> Unit,
     onUpdateCartQty: (String, Int) -> Unit,
-    bottomContentPadding: androidx.compose.ui.unit.Dp
+    bottomContentPadding: Dp
 ) {
     val voiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
@@ -146,9 +146,7 @@ fun HomeScreen(
             val spoken = result.data
                 ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
                 ?.firstOrNull()
-            if (!spoken.isNullOrBlank()) {
-                onSearchQueryChange(spoken)
-            }
+            if (!spoken.isNullOrBlank()) onSearchQueryChange(spoken)
         }
     }
 
@@ -178,17 +176,15 @@ fun HomeScreen(
             val matchesTab = if (query.isNotEmpty()) true else store.serviceTab == homeState.selectedServiceTab
             val matchesCat = homeState.selectedCategoryId == null ||
                 store.primaryCategory.id == homeState.selectedCategoryId ||
-                (homeState.selectedCategoryId == StoreCategory.RESTAURANTS.id && store.serviceTab == ServiceTab.FOOD && store.primaryCategory != StoreCategory.SWEETS) ||
-                (homeState.selectedCategoryId == StoreCategory.DAILY_NEEDS.id && store.primaryCategory == StoreCategory.GROCERY) ||
-                (homeState.selectedCategoryId == StoreCategory.FRESH_PRODUCE.id && store.primaryCategory == StoreCategory.GROCERY)
+                (homeState.selectedCategoryId == StoreCategory.RESTAURANTS.id && store.serviceTab == ServiceTab.FOOD && store.primaryCategory != StoreCategory.SWEETS)
 
             val matchesFilter = when (homeState.selectedFilter) {
                 QuickFilter.ALL -> true
                 QuickFilter.PURE_VEG -> store.isPureVeg
-                QuickFilter.FAST_DELIVERY -> store.deliveryMinutesEstimate <= 26
+                QuickFilter.OPEN_NOW -> store.isOpen
                 QuickFilter.SWEETS -> store.primaryCategory == StoreCategory.SWEETS
                 QuickFilter.STATIONERY -> store.primaryCategory == StoreCategory.STATIONERY
-                QuickFilter.UNDER_200 -> allProducts.any { it.storeId == store.id && it.samplePriceInr <= 180 }
+                QuickFilter.UNDER_200 -> allProducts.any { it.storeId == store.id && it.priceInr <= 200 && it.isAvailable }
             }
 
             val matchesQuery = query.isEmpty() ||
@@ -201,22 +197,21 @@ fun HomeScreen(
         }
     }
 
-    val recommendedProducts = remember(homeState, allProducts, allStores) {
+    val featuredProducts = remember(homeState, allProducts, allStores) {
         val query = homeState.searchQuery.trim().lowercase()
-        val tabStoreIds = allStores.filter { it.serviceTab == homeState.selectedServiceTab }.map { it.id }.toSet()
+        val tabStoreIds = allStores.filter { it.serviceTab == homeState.selectedServiceTab && it.isOpen }.map { it.id }.toSet()
         allProducts.filter { prod ->
             val inTab = if (query.isNotEmpty()) true else prod.storeId in tabStoreIds
             val matchesFilter = when (homeState.selectedFilter) {
                 QuickFilter.PURE_VEG -> prod.isVeg
-                QuickFilter.UNDER_200 -> prod.samplePriceInr <= 180
+                QuickFilter.UNDER_200 -> prod.priceInr <= 200
                 else -> true
             }
             val matchesQuery = query.isEmpty() ||
                 prod.name.lowercase().contains(query) ||
-                prod.menuSection.lowercase().contains(query) ||
-                prod.description.lowercase().contains(query)
-            inTab && matchesFilter && matchesQuery && (prod.isRecommended || query.isNotEmpty())
-        }
+                prod.menuSection.lowercase().contains(query)
+            prod.isAvailable && inTab && matchesFilter && matchesQuery
+        }.take(10)
     }
 
     Column(
@@ -224,18 +219,14 @@ fun HomeScreen(
             .fillMaxSize()
             .background(BwrCanvas)
     ) {
-        // Compact Sticky Top Header (Location + Profile + Search + Service Tabs)
-        Surface(
-            color = BwrWhite,
-            shadowElevation = 2.dp
-        ) {
+        // Preserved Zomato-inspired Sticky Header
+        Surface(color = BwrWhite, shadowElevation = 2.dp) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .statusBarsPadding()
                     .padding(top = 6.dp)
             ) {
-                // Row 1: Compact delivery location dropdown + Profile icon
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -262,7 +253,7 @@ fun HomeScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = activeAddress?.label?.displayName ?: "Barua Sagar",
+                                    text = activeAddress?.label?.displayName ?: "Select Location",
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                                     color = BwrBlack,
                                     maxLines = 1
@@ -275,8 +266,8 @@ fun HomeScreen(
                                 )
                             }
                             Text(
-                                text = activeAddress?.shortLine?.ifBlank { "Barua Sagar, Jhansi - 284201" }
-                                    ?: "Detecting Barua Sagar location…",
+                                text = activeAddress?.shortLine?.ifBlank { activeAddress.fullAddress }
+                                    ?: "Tap to detect GPS or pin your Barua Sagar address",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = BwrMuted,
                                 maxLines = 1,
@@ -315,7 +306,7 @@ fun HomeScreen(
                     }
                 }
 
-                // Row 2: Premium Search Bar with Search + Microphone icons
+                // Premium Search Bar
                 Surface(
                     shape = RoundedCornerShape(12.dp),
                     color = BwrCanvas,
@@ -331,20 +322,12 @@ fun HomeScreen(
                             .fillMaxSize()
                             .padding(horizontal = 12.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Search,
-                            contentDescription = "Search",
-                            tint = BwrRed,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Icon(Icons.Rounded.Search, contentDescription = "Search", tint = BwrRed, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
-                        Box(
-                            contentAlignment = Alignment.CenterStart,
-                            modifier = Modifier.weight(1f)
-                        ) {
+                        Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.weight(1f)) {
                             if (homeState.searchQuery.isEmpty()) {
                                 Text(
-                                    text = "Search paneer, sweets, dal, notebooks…",
+                                    text = "Search dishes, sweets, groceries, stationery…",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = BwrHint,
                                     maxLines = 1,
@@ -363,24 +346,11 @@ fun HomeScreen(
                             )
                         }
                         if (homeState.searchQuery.isNotEmpty()) {
-                            IconButton(
-                                onClick = { onSearchQueryChange("") },
-                                modifier = Modifier.size(32.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "Clear search",
-                                    tint = BwrMuted,
-                                    modifier = Modifier.size(18.dp)
-                                )
+                            IconButton(onClick = { onSearchQueryChange("") }, modifier = Modifier.size(32.dp)) {
+                                Icon(Icons.Rounded.Close, contentDescription = "Clear search", tint = BwrMuted, modifier = Modifier.size(18.dp))
                             }
                         }
-                        Box(
-                            modifier = Modifier
-                                .height(20.dp)
-                                .width(1.dp)
-                                .background(BwrBorder)
-                        )
+                        Box(modifier = Modifier.height(20.dp).width(1.dp).background(BwrBorder))
                         IconButton(
                             onClick = {
                                 val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
@@ -388,30 +358,17 @@ fun HomeScreen(
                                     putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak dish, sweet, or grocery item")
                                 }
                                 runCatching { voiceLauncher.launch(intent) }
-                                    .onFailure {
-                                        onVoiceSearchUnavailable("Voice input is unavailable on this device. Type to search.")
-                                    }
+                                    .onFailure { onVoiceSearchUnavailable("Voice input is unavailable on this device.") }
                             },
-                            modifier = Modifier
-                                .size(34.dp)
-                                .testTag("home_voice_search_btn")
+                            modifier = Modifier.size(34.dp).testTag("home_voice_search_btn")
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Mic,
-                                contentDescription = "Voice search",
-                                tint = BwrRed,
-                                modifier = Modifier.size(20.dp)
-                            )
+                            Icon(Icons.Rounded.Mic, contentDescription = "Voice search", tint = BwrRed, modifier = Modifier.size(20.dp))
                         }
                     }
                 }
 
-                // Row 3: Food & Grocery Service Tabs
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                ) {
+                // Food & Grocery Tabs
+                Row(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)) {
                     ServiceTab.entries.forEach { tab ->
                         val selected = homeState.selectedServiceTab == tab
                         val activeColor = if (tab == ServiceTab.FOOD) BwrRed else GroceryEmerald
@@ -457,7 +414,6 @@ fun HomeScreen(
             }
         }
 
-        // Scrollable Body with Pull-To-Refresh
         PullToRefreshBox(
             isRefreshing = homeState.isRefreshing,
             onRefresh = onRefresh,
@@ -467,71 +423,63 @@ fun HomeScreen(
                 ShimmerSkeletonHome()
             } else {
                 LazyColumn(
-                    contentPadding = PaddingValues(
-                        top = 10.dp,
-                        bottom = bottomContentPadding + 16.dp
-                    ),
+                    contentPadding = PaddingValues(top = 10.dp, bottom = bottomContentPadding + 16.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     if (!isOnline) {
-                        item(key = "offline_banner") {
-                            OfflineNetworkBanner(onRetry = onRefresh)
-                        }
+                        item(key = "offline_banner") { OfflineNetworkBanner(onRetry = onRefresh) }
                     }
 
-                    // Business Hours + Sample Preview Notice
-                    item(key = "hours_and_preview") {
-                        Column(
-                            verticalArrangement = Arrangement.spacedBy(6.dp),
-                            modifier = Modifier.padding(horizontal = 16.dp)
-                        ) {
-                            Surface(
-                                color = if (businessHours.isOpenNow) VegGreenSoft else BwrRedSoft,
-                                shape = RoundedCornerShape(10.dp),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.AccessTime,
-                                        contentDescription = null,
-                                        tint = if (businessHours.isOpenNow) VegGreen else BwrRed,
-                                        modifier = Modifier.size(15.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = businessHours.statusHeadline,
-                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                        color = if (businessHours.isOpenNow) VegGreen else BwrRed
-                                    )
-                                }
-                            }
-                            SamplePreviewNoticeBanner(isSupabaseConfigured = isSupabaseConfigured)
-                        }
-                    }
-
-                    // Promotional Banner Carousel (hidden while typing search)
-                    if (homeState.searchQuery.isBlank()) {
-                        item(key = "promo_carousel") {
-                            PromoBannerCarousel(
-                                banners = promoBanners,
-                                onBannerClick = onBannerClick
+                    if (homeState.catalogError != null) {
+                        item(key = "catalog_error") {
+                            CoreErrorBanner(
+                                message = homeState.catalogError,
+                                onRetry = onRefresh,
+                                modifier = Modifier.padding(horizontal = 16.dp)
                             )
                         }
                     }
 
-                    // Horizontal Circular Image-Based Categories
+                    item(key = "hours_banner") {
+                        Surface(
+                            color = if (businessHours.isOpenNow) VegGreenSoft else BwrRedSoft,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.AccessTime,
+                                    contentDescription = null,
+                                    tint = if (businessHours.isOpenNow) VegGreen else BwrRed,
+                                    modifier = Modifier.size(15.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = businessHours.statusHeadline,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = if (businessHours.isOpenNow) VegGreen else BwrRed
+                                )
+                            }
+                        }
+                    }
+
+                    if (homeState.searchQuery.isBlank()) {
+                        item(key = "promo_carousel") {
+                            PromoBannerCarousel(banners = promoBanners, onBannerClick = onBannerClick)
+                        }
+                    }
+
+                    // Circular Categories
                     item(key = "circular_categories") {
                         Column {
                             Text(
-                                text = if (homeState.selectedServiceTab == ServiceTab.FOOD) {
-                                    "What's on your mind?"
-                                } else {
-                                    "Grocery & Stationery Essentials"
-                                },
+                                text = if (homeState.selectedServiceTab == ServiceTab.FOOD) "What's on your mind?" else "Grocery & Stationery",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = BwrBlack,
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp)
@@ -565,9 +513,7 @@ fun HomeScreen(
                                                 painter = painterResource(id = catUi.imageRes),
                                                 contentDescription = catUi.category.title,
                                                 contentScale = ContentScale.Crop,
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .clip(CircleShape)
+                                                modifier = Modifier.fillMaxSize().clip(CircleShape)
                                             )
                                         }
                                         Spacer(modifier = Modifier.height(6.dp))
@@ -587,7 +533,7 @@ fun HomeScreen(
                         }
                     }
 
-                    // Horizontal Filter Chips
+                    // Filter Chips
                     item(key = "filter_chips") {
                         LazyRow(
                             contentPadding = PaddingValues(horizontal = 16.dp),
@@ -598,12 +544,7 @@ fun HomeScreen(
                                 FilterChip(
                                     selected = selected,
                                     onClick = { onFilterSelected(filter) },
-                                    label = {
-                                        Text(
-                                            text = filter.label,
-                                            style = MaterialTheme.typography.labelMedium
-                                        )
-                                    },
+                                    label = { Text(filter.label, style = MaterialTheme.typography.labelMedium) },
                                     colors = FilterChipDefaults.filterChipColors(
                                         selectedContainerColor = BwrRedSoft,
                                         selectedLabelColor = BwrRed,
@@ -623,35 +564,22 @@ fun HomeScreen(
                         }
                     }
 
-                    // Product Recommendations Strip
-                    if (recommendedProducts.isNotEmpty()) {
-                        item(key = "recommended_products") {
+                    if (featuredProducts.isNotEmpty()) {
+                        item(key = "featured_products") {
                             Column {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 16.dp)
-                                ) {
-                                    Text(
-                                        text = "Popular Picks in Barua Sagar",
-                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                        color = BwrBlack
-                                    )
-                                    Text(
-                                        text = "Sample prices",
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = BwrMuted
-                                    )
-                                }
+                                Text(
+                                    text = "Available Items in Barua Sagar",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = BwrBlack,
+                                    modifier = Modifier.padding(horizontal = 16.dp)
+                                )
                                 Spacer(modifier = Modifier.height(8.dp))
                                 LazyRow(
                                     contentPadding = PaddingValues(horizontal = 16.dp),
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    items(recommendedProducts, key = { it.id }) { product ->
-                                        RecommendedProductCard(
+                                    items(featuredProducts, key = { it.id }) { product ->
+                                        LiveProductRecommendationCard(
                                             product = product,
                                             quantityInCart = cartQtyMap[product.id] ?: 0,
                                             onStoreClick = { onStoreClick(product.storeId) },
@@ -665,14 +593,11 @@ fun HomeScreen(
                         }
                     }
 
-                    // Store Section Header
                     item(key = "stores_header") {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.SpaceBetween,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp)
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                         ) {
                             Text(
                                 text = if (homeState.selectedServiceTab == ServiceTab.FOOD) {
@@ -697,24 +622,23 @@ fun HomeScreen(
                         }
                     }
 
-                    // Store Cards or Empty State
                     if (filteredStores.isEmpty()) {
                         item(key = "stores_empty") {
                             EmptyStateView(
-                                icon = Icons.Rounded.SearchOff,
-                                title = "No matching stores found",
-                                subtitle = "Try clearing your search or filter to browse all Barua Sagar food, sweets, grocery, and stationery partners.",
-                                ctaLabel = "Show All Stores",
-                                onCtaClick = {
-                                    onSearchQueryChange("")
-                                    onCategorySelected(null)
-                                    onFilterSelected(QuickFilter.ALL)
-                                }
+                                icon = Icons.Rounded.Storefront,
+                                title = if (allStores.isEmpty()) "No active stores yet" else "No matching stores",
+                                subtitle = if (allStores.isEmpty()) {
+                                    "Stores added in BwrCart Admin will appear here live once connected to Supabase."
+                                } else {
+                                    "Try clearing your filter or search query to view all available Barua Sagar shops."
+                                },
+                                ctaLabel = "Refresh Catalog",
+                                onCtaClick = onRefresh
                             )
                         }
                     } else {
                         items(filteredStores, key = { it.id }) { store ->
-                            PremiumStoreCard(
+                            LiveStoreCard(
                                 store = store,
                                 isFavorite = store.id in favoriteStoreIds,
                                 onClick = { onStoreClick(store.id) },
@@ -730,20 +654,14 @@ fun HomeScreen(
 }
 
 @Composable
-private fun PromoBannerCarousel(
-    banners: List<PromoBanner>,
-    onBannerClick: (PromoBanner) -> Unit
-) {
+private fun PromoBannerCarousel(banners: List<PromoBanner>, onBannerClick: (PromoBanner) -> Unit) {
     val pagerState = rememberPagerState(pageCount = { banners.size })
-
     LaunchedEffect(pagerState) {
         while (true) {
             delay(4500L)
-            val next = (pagerState.currentPage + 1) % banners.size
-            pagerState.animateScrollToPage(next)
+            pagerState.animateScrollToPage((pagerState.currentPage + 1) % banners.size)
         }
     }
-
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         HorizontalPager(
             state = pagerState,
@@ -756,10 +674,7 @@ private fun PromoBannerCarousel(
                 onClick = { onBannerClick(banner) },
                 shape = RoundedCornerShape(16.dp),
                 shadowElevation = 3.dp,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(152.dp)
-                    .testTag("promo_banner_${banner.id}")
+                modifier = Modifier.fillMaxWidth().height(148.dp)
             ) {
                 Box(modifier = Modifier.fillMaxSize()) {
                     Image(
@@ -769,58 +684,30 @@ private fun PromoBannerCarousel(
                         modifier = Modifier.fillMaxSize()
                     )
                     Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.horizontalGradient(
-                                    colors = listOf(
-                                        BwrBlack.copy(alpha = 0.86f),
-                                        BwrBlack.copy(alpha = 0.52f),
-                                        Color.Transparent
-                                    )
-                                )
+                        modifier = Modifier.fillMaxSize().background(
+                            Brush.horizontalGradient(
+                                listOf(BwrBlack.copy(alpha = 0.86f), BwrBlack.copy(alpha = 0.50f), Color.Transparent)
                             )
+                        )
                     )
                     Column(
                         verticalArrangement = Arrangement.SpaceBetween,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .padding(14.dp)
+                        modifier = Modifier.fillMaxSize().padding(14.dp)
                     ) {
-                        Surface(
-                            color = BwrRed,
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
+                        Surface(color = BwrRed, shape = RoundedCornerShape(6.dp)) {
                             Text(
                                 text = banner.badge,
-                                style = MaterialTheme.typography.labelSmall.copy(
-                                    fontWeight = FontWeight.ExtraBold,
-                                    letterSpacing = 0.7.sp
-                                ),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
                                 color = BwrWhite,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                             )
                         }
                         Column(modifier = Modifier.fillMaxWidth(0.75f)) {
-                            Text(
-                                text = banner.title,
-                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                                color = BwrWhite,
-                                maxLines = 2
-                            )
+                            Text(banner.title, style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold), color = BwrWhite, maxLines = 2)
                             Spacer(modifier = Modifier.height(3.dp))
-                            Text(
-                                text = banner.subtitle,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = BwrWhite.copy(alpha = 0.88f),
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            Text(banner.subtitle, style = MaterialTheme.typography.bodySmall, color = BwrWhite.copy(alpha = 0.88f), maxLines = 2)
                         }
-                        Surface(
-                            color = BwrWhite,
-                            shape = RoundedCornerShape(8.dp)
-                        ) {
+                        Surface(color = BwrWhite, shape = RoundedCornerShape(8.dp)) {
                             Text(
                                 text = banner.ctaLabel,
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
@@ -849,7 +736,7 @@ private fun PromoBannerCarousel(
 }
 
 @Composable
-private fun RecommendedProductCard(
+private fun LiveProductRecommendationCard(
     product: Product,
     quantityInCart: Int,
     onStoreClick: () -> Unit,
@@ -863,18 +750,14 @@ private fun RecommendedProductCard(
         color = BwrWhite,
         border = BorderStroke(1.dp, BwrBorder),
         shadowElevation = 1.dp,
-        modifier = Modifier
-            .width(172.dp)
-            .testTag("recommended_card_${product.id}")
+        modifier = Modifier.width(172.dp)
     ) {
         Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(104.dp)
-            ) {
-                Image(
-                    painter = painterResource(id = product.imageRes),
+            Box(modifier = Modifier.fillMaxWidth().height(104.dp)) {
+                AsyncImage(
+                    model = product.remoteImageUrl ?: product.fallbackImageRes,
+                    placeholder = painterResource(id = product.fallbackImageRes),
+                    error = painterResource(id = product.fallbackImageRes),
                     contentDescription = product.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
@@ -882,50 +765,23 @@ private fun RecommendedProductCard(
                 Surface(
                     color = BwrWhite.copy(alpha = 0.92f),
                     shape = RoundedCornerShape(6.dp),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(7.dp)
+                    modifier = Modifier.align(Alignment.TopStart).padding(7.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 3.dp)
-                    ) {
+                    Box(modifier = Modifier.padding(4.dp)) {
                         VegNonVegIndicator(isVeg = product.isVeg, size = 12.dp)
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = "Sample",
-                            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.sp),
-                            color = BwrMuted
-                        )
                     }
                 }
             }
             Column(modifier = Modifier.padding(10.dp)) {
-                Text(
-                    text = product.name,
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                    color = BwrBlack,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = product.storeName.removePrefix("Sample: "),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = BwrMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Text(product.name, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold), color = BwrBlack, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(product.storeName, style = MaterialTheme.typography.labelSmall, color = BwrMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Spacer(modifier = Modifier.height(8.dp))
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        text = "₹${product.samplePriceInr}",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = BwrBlack
-                    )
+                    Text("₹${product.priceInr}", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold), color = BwrBlack)
                     AddOrQuantityStepper(
                         quantity = quantityInCart,
                         onAdd = onAdd,
@@ -940,7 +796,7 @@ private fun RecommendedProductCard(
 }
 
 @Composable
-private fun PremiumStoreCard(
+private fun LiveStoreCard(
     store: Store,
     isFavorite: Boolean,
     onClick: () -> Unit,
@@ -953,79 +809,49 @@ private fun PremiumStoreCard(
         color = BwrWhite,
         border = BorderStroke(1.dp, BwrBorder),
         shadowElevation = 2.dp,
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag("store_card_${store.id}")
+        modifier = modifier.fillMaxWidth().testTag("store_card_${store.id}")
     ) {
         Column {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(166.dp)
-            ) {
-                Image(
-                    painter = painterResource(id = store.coverImageRes),
+            Box(modifier = Modifier.fillMaxWidth().height(166.dp)) {
+                AsyncImage(
+                    model = store.remoteCoverUrl ?: store.coverImageRes,
+                    placeholder = painterResource(id = store.coverImageRes),
+                    error = painterResource(id = store.coverImageRes),
                     contentDescription = store.name,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .background(
-                            Brush.verticalGradient(
-                                colors = listOf(
-                                    Color.Black.copy(alpha = 0.25f),
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = 0.65f)
-                                )
-                            )
-                        )
+                    modifier = Modifier.fillMaxSize().background(
+                        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.25f), Color.Transparent, Color.Black.copy(alpha = 0.62f)))
+                    )
                 )
-
-                // Top-left Pure Veg / Sample Preview Pill
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(10.dp)
+                    modifier = Modifier.align(Alignment.TopStart).padding(10.dp)
                 ) {
                     if (store.isPureVeg) {
-                        Surface(
-                            color = VegGreen,
-                            shape = RoundedCornerShape(6.dp)
-                        ) {
-                            Text(
-                                text = "PURE VEG",
-                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold),
-                                color = BwrWhite,
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
-                            )
+                        Surface(color = VegGreen, shape = RoundedCornerShape(6.dp)) {
+                            Text("PURE VEG", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.ExtraBold), color = BwrWhite, modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp))
                         }
                     }
                     Surface(
-                        color = BwrBlack.copy(alpha = 0.78f),
+                        color = if (store.isOpen) VegGreen else BwrBlack.copy(alpha = 0.8f),
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         Text(
-                            text = "SAMPLE PREVIEW",
+                            text = if (store.isOpen) "OPEN NOW" else "CLOSED",
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = BwrWhite,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                         )
                     }
                 }
-
-                // Top-right Favorite Heart
                 Surface(
                     onClick = onToggleFavorite,
                     shape = CircleShape,
                     color = BwrWhite.copy(alpha = 0.9f),
-                    modifier = Modifier
-                        .align(Alignment.TopEnd)
-                        .padding(10.dp)
-                        .size(34.dp)
-                        .testTag("fav_${store.id}")
+                    modifier = Modifier.align(Alignment.TopEnd).padding(10.dp).size(34.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
@@ -1033,31 +859,6 @@ private fun PremiumStoreCard(
                             contentDescription = "Favorite store",
                             tint = if (isFavorite) BwrRed else BwrBlack,
                             modifier = Modifier.size(18.dp)
-                        )
-                    }
-                }
-
-                // Bottom-left Delivery Estimate Badge
-                Surface(
-                    color = BwrWhite,
-                    shape = RoundedCornerShape(topEnd = 10.dp),
-                    modifier = Modifier.align(Alignment.BottomStart)
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AccessTime,
-                            contentDescription = null,
-                            tint = BwrRed,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = store.deliveryEstimateText,
-                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                            color = BwrBlack
                         )
                     }
                 }
@@ -1083,7 +884,7 @@ private fun PremiumStoreCard(
                         shape = RoundedCornerShape(6.dp)
                     ) {
                         Text(
-                            text = store.availabilityLabel,
+                            text = store.primaryCategory.title,
                             style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                             color = if (store.serviceTab == ServiceTab.GROCERY) GroceryEmerald else BwrCharcoal,
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
@@ -1091,21 +892,8 @@ private fun PremiumStoreCard(
                     }
                 }
                 Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = store.tags.joinToString(" • "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = BwrCharcoal,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Spacer(modifier = Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Rounded.Storefront,
-                        contentDescription = null,
-                        tint = BwrMuted,
-                        modifier = Modifier.size(13.dp)
-                    )
+                    Icon(Icons.Rounded.Storefront, contentDescription = null, tint = BwrMuted, modifier = Modifier.size(13.dp))
                     Spacer(modifier = Modifier.width(4.dp))
                     Text(
                         text = "${store.locality} • Cash on Delivery",

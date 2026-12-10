@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -44,7 +43,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import com.example.data.model.BaruaSagarGeo
+import coil.compose.AsyncImage
 import com.example.data.model.CartItem
 import com.example.ui.components.AddOrQuantityStepper
 import com.example.ui.components.EmptyStateView
@@ -62,6 +61,7 @@ import com.example.ui.theme.VegGreenSoft
 @Composable
 fun CartScreen(
     cartItems: List<CartItem>,
+    deliveryFeeInr: Int,
     onUpdateQuantity: (String, Int) -> Unit,
     onRemoveItem: (String) -> Unit,
     onAddMoreFromStore: (String) -> Unit,
@@ -70,7 +70,7 @@ fun CartScreen(
     bottomContentPadding: Dp
 ) {
     val subtotal = cartItems.sumOf { it.lineTotalInr }
-    val deliveryCharge = if (cartItems.isNotEmpty()) BaruaSagarGeo.DELIVERY_CHARGE_INR else 0
+    val deliveryCharge = if (cartItems.isNotEmpty()) deliveryFeeInr else 0
     val finalTotal = subtotal + deliveryCharge
 
     Column(
@@ -131,7 +131,6 @@ fun CartScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.weight(1f)
             ) {
-                // Store Summary Card
                 item(key = "cart_store_header") {
                     Surface(
                         color = BwrWhite,
@@ -172,7 +171,6 @@ fun CartScreen(
                     }
                 }
 
-                // Cart Items
                 items(cartItems, key = { it.productId }) { item ->
                     Surface(
                         color = BwrWhite,
@@ -186,8 +184,10 @@ fun CartScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(12.dp)
                         ) {
-                            Image(
-                                painter = painterResource(id = item.imageRes),
+                            AsyncImage(
+                                model = item.imageUrl ?: item.fallbackImageRes,
+                                placeholder = painterResource(id = item.fallbackImageRes),
+                                error = painterResource(id = item.fallbackImageRes),
                                 contentDescription = item.name,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier
@@ -244,7 +244,6 @@ fun CartScreen(
                     }
                 }
 
-                // Bill Summary Card (Transparent, no coupons, Cash on Delivery)
                 item(key = "bill_summary") {
                     Surface(
                         color = BwrWhite,
@@ -261,7 +260,7 @@ fun CartScreen(
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = BwrBlack
                             )
-                            BillRow(label = "Item Subtotal (Sample)", value = "₹$subtotal")
+                            BillRow(label = "Item Subtotal", value = "₹$subtotal")
                             BillRow(label = "Barua Sagar Delivery Charge", value = "₹$deliveryCharge")
                             HorizontalDivider(color = BwrBorder)
                             Row(
@@ -297,7 +296,7 @@ fun CartScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Cash on Delivery only • No hidden convenience fees",
+                                        text = "Cash on Delivery only • Verified server pricing",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = VegGreen
                                     )
@@ -308,7 +307,6 @@ fun CartScreen(
                 }
             }
 
-            // Sticky Checkout CTA above bottom navigation
             Surface(
                 color = BwrWhite,
                 shadowElevation = 6.dp,
