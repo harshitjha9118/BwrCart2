@@ -75,7 +75,7 @@ data class ProductDto(
     val category: String = "General",
     val description: String = "",
     @Json(name = "pack_info") val packInfo: String = "",
-    @Json(name = "price_inr") val priceInr: Int = 0,
+    @Json(name = "price") val priceInr: Int = 0,
     @Json(name = "image_url") val imageUrl: String? = null,
     @Json(name = "is_veg") val isVeg: Boolean = true,
     @Json(name = "is_available") val isAvailable: Boolean = true,
@@ -84,11 +84,13 @@ data class ProductDto(
 
 @JsonClass(generateAdapter = true)
 data class OrderItemDto(
-    @Json(name = "product_id") val productId: String = "",
+    @Json(name = "id") val productId: String = "",
     val name: String = "",
-    val quantity: Int = 1,
-    @Json(name = "unit_price_inr") val unitPriceInr: Int = 0,
-    @Json(name = "is_veg") val isVeg: Boolean = true
+    @Json(name = "qty") val quantity: Int = 1,
+    @Json(name = "price") val unitPriceInr: Int = 0,
+    @Json(name = "is_veg") val isVeg: Boolean = true,
+    val shop: String = "",
+    val pickup: String = ""
 )
 
 @JsonClass(generateAdapter = true)
@@ -106,15 +108,15 @@ data class OrderDto(
     @Json(name = "rider_name") val riderName: String? = null,
     @Json(name = "rider_phone") val riderPhone: String? = null,
     val items: List<OrderItemDto> = emptyList(),
-    @Json(name = "subtotal_inr") val subtotalInr: Int = 0,
-    @Json(name = "delivery_charge_inr") val deliveryChargeInr: Int = 0,
-    @Json(name = "rider_earning_inr") val riderEarningInr: Int = 0,
-    @Json(name = "total_inr") val totalInr: Int = 0,
+    @Json(name = "subtotal") val subtotalInr: Int = 0,
+    @Json(name = "delivery_fee") val deliveryChargeInr: Int = 0,
+    @Json(name = "rider_fee") val riderEarningInr: Int = 0,
+    @Json(name = "total") val totalInr: Int = 0,
     @Json(name = "payment_method") val paymentMethod: String = "COD",
     val status: String = "pending",
     @Json(name = "customer_name") val customerName: String = "",
-    @Json(name = "customer_phone") val customerPhone: String = "",
-    @Json(name = "delivery_address") val deliveryAddress: String = "",
+    @Json(name = "phone") val customerPhone: String = "",
+    @Json(name = "address") val deliveryAddress: String = "",
     @Json(name = "house_number") val houseNumber: String = "",
     val street: String = "",
     val landmark: String = "",
@@ -131,8 +133,8 @@ data class OrderDto(
 @JsonClass(generateAdapter = true)
 data class AppSettingsDto(
     val id: Int = 1,
-    @Json(name = "delivery_fee_inr") val deliveryFeeInr: Int = 25,
-    @Json(name = "rider_earning_inr") val riderEarningInr: Int = 20,
+    @Json(name = "delivery_fee") val deliveryFeeInr: Int = 25,
+    @Json(name = "rider_fee") val riderEarningInr: Int = 20,
     @Json(name = "accepting_orders") val acceptingOrders: Boolean = true,
     @Json(name = "open_hour_ist") val openHourIst: Int = 6,
     @Json(name = "close_hour_ist") val closeHourIst: Int = 22,
@@ -144,9 +146,9 @@ data class AppSettingsDto(
 @JsonClass(generateAdapter = true)
 data class RiderLiveDto(
     @Json(name = "rider_id") val riderId: String = "",
-    @Json(name = "is_online") val isOnline: Boolean = false,
-    val latitude: Double? = null,
-    val longitude: Double? = null,
+    @Json(name = "online") val isOnline: Boolean = false,
+    @Json(name = "lat") val latitude: Double? = null,
+    @Json(name = "lng") val longitude: Double? = null,
     @Json(name = "accuracy_meters") val accuracyMeters: Float? = null,
     val heading: Float? = null,
     @Json(name = "online_since") val onlineSince: String? = null,
@@ -158,9 +160,9 @@ data class RiderSettlementDto(
     val id: String = "",
     @Json(name = "idempotency_key") val idempotencyKey: String? = null,
     @Json(name = "rider_id") val riderId: String = "",
-    @Json(name = "amount_inr") val amountInr: Int = 0,
-    @Json(name = "transaction_ref") val transactionRef: String = "",
-    @Json(name = "settled_at") val settledAt: String? = null
+    @Json(name = "amount") val amountInr: Int = 0,
+    @Json(name = "reference") val transactionRef: String = "",
+    @Json(name = "created_at") val settledAt: String? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -168,9 +170,9 @@ data class CodDepositDto(
     val id: String = "",
     @Json(name = "idempotency_key") val idempotencyKey: String? = null,
     @Json(name = "rider_id") val riderId: String = "",
-    @Json(name = "amount_inr") val amountInr: Int = 0,
-    @Json(name = "transaction_ref") val transactionRef: String = "",
-    @Json(name = "deposited_at") val depositedAt: String? = null
+    @Json(name = "amount") val amountInr: Int = 0,
+    @Json(name = "reference") val transactionRef: String = "",
+    @Json(name = "created_at") val depositedAt: String? = null
 )
 
 @JsonClass(generateAdapter = true)
