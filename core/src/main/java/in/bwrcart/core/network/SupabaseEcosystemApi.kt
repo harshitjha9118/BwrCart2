@@ -78,8 +78,8 @@ data class PlaceLocalOrderRpcRequest(
 
 @JsonClass(generateAdapter = true)
 data class InDeliveryAreaRpcRequest(
-    @Json(name = "p_lat") val lat: Double,
-    @Json(name = "p_lng") val lng: Double
+    @Json(name = "lat") val lat: Double,
+    @Json(name = "lng") val lng: Double
 )
 
 @JsonClass(generateAdapter = true)
@@ -198,7 +198,7 @@ interface SupabaseEcosystemApi {
         @Header("Authorization") bearer: String,
         @Query("id") idFilter: String? = null,
         @Query("role") roleFilter: String? = null,
-        @Query("order") order: String = "created_at.desc"
+        @Query("order") order: String = "id.asc"
     ): Response<List<ProfileDto>>
 
     @Headers("Prefer: return=representation")
@@ -215,8 +215,8 @@ interface SupabaseEcosystemApi {
     suspend fun getShops(
         @Header("apikey") apiKey: String,
         @Header("Authorization") bearer: String?,
-        @Query("is_active") activeFilter: String? = null,
-        @Query("order") order: String = "created_at.desc"
+        @Query("active") activeFilter: String? = null,
+        @Query("order") order: String = "id.asc"
     ): Response<List<ShopDto>>
 
     @Headers("Prefer: return=representation")
@@ -242,8 +242,8 @@ interface SupabaseEcosystemApi {
         @Header("apikey") apiKey: String,
         @Header("Authorization") bearer: String?,
         @Query("shop_id") shopFilter: String? = null,
-        @Query("is_active") activeFilter: String? = null,
-        @Query("order") order: String = "created_at.desc"
+        @Query("available") activeFilter: String? = null,
+        @Query("order") order: String = "id.asc"
     ): Response<List<ProductDto>>
 
     @Headers("Prefer: return=representation")
@@ -321,7 +321,7 @@ interface SupabaseEcosystemApi {
         @Header("apikey") apiKey: String,
         @Header("Authorization") bearer: String,
         @Query("rider_id") riderFilter: String? = null,
-        @Query("order") order: String = "settled_at.desc"
+        @Query("order") order: String = "created_at.desc"
     ): Response<List<RiderSettlementDto>>
 
     @GET("rest/v1/cod_deposits")
@@ -329,7 +329,7 @@ interface SupabaseEcosystemApi {
         @Header("apikey") apiKey: String,
         @Header("Authorization") bearer: String,
         @Query("rider_id") riderFilter: String? = null,
-        @Query("order") order: String = "deposited_at.desc"
+        @Query("order") order: String = "created_at.desc"
     ): Response<List<CodDepositDto>>
 
     @GET("rest/v1/order_reviews")
