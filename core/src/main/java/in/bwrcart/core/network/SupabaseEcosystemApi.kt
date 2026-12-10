@@ -400,7 +400,7 @@ interface SupabaseEcosystemApi {
         @Header("apikey") apiKey: String,
         @Header("Authorization") bearer: String,
         @Body payload: AdvanceOrderRpcRequest
-    ): Response<OrderDto>
+    ): Response<Boolean>
 
     @POST("rest/v1/rpc/track_my_rider")
     suspend fun rpcTrackMyRider(
