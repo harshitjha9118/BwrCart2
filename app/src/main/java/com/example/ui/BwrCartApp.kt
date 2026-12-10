@@ -36,6 +36,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Button
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -97,6 +107,7 @@ private val mainTabs = listOf(
     BottomNavTab(Routes.PROFILE, "Profile", Icons.Rounded.Person, Icons.Outlined.Person)
 )
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BwrCartApp(
     viewModel: BwrCartViewModel,
@@ -137,6 +148,28 @@ fun BwrCartApp(
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+    var locationPromptShown by rememberSaveable { mutableStateOf(false) }
+    var showLocationPrompt by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(currentRoute, activeAddress, savedAddresses) {
+        if (currentRoute == Routes.EXPLORE && activeAddress == null && savedAddresses.isEmpty() && !locationPromptShown) {
+            kotlinx.coroutines.delay(700)
+            locationPromptShown = true
+            showLocationPrompt = true
+        }
+    }
+    if (showLocationPrompt && currentRoute == Routes.EXPLORE) {
+        ModalBottomSheet(onDismissRequest = { showLocationPrompt = false }, containerColor = BwrWhite) {
+            Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).navigationBarsPadding()) {
+                Text("Where should we deliver?", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, color = BwrBlack)
+                Spacer(Modifier.height(8.dp))
+                Text("Enable location to automatically find your delivery address in Barua Sagar.", color = BwrMuted)
+                Spacer(Modifier.height(20.dp))
+                Button(onClick = { showLocationPrompt = false; navController.navigate(Routes.LOCATION) }, modifier = Modifier.fillMaxWidth()) { Text("Use my current location") }
+                TextButton(onClick = { showLocationPrompt = false; navController.navigate(Routes.LOCATION + "?manual=true") }, modifier = Modifier.fillMaxWidth()) { Text("Enter address manually", color = BwrRed) }
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+    }
     val showBottomBar = currentRoute in setOf(Routes.EXPLORE, Routes.CART, Routes.ORDERS, Routes.PROFILE)
 
     fun navigateToTab(route: String) {
@@ -318,8 +351,9 @@ fun BwrCartApp(
                     }
                 }
 
-                composable(Routes.LOCATION) {
+                composable(Routes.LOCATION + "?manual={manual}", arguments = listOf(navArgument("manual") { type = NavType.BoolType; defaultValue = false })) { entry ->
                     LocationAddressScreen(
+                        autoDetect = entry.arguments?.getBoolean("manual") != true,
                         savedAddresses = savedAddresses,
                         activeAddressId = activeAddressId,
                         boundaryPolygon = storefrontConfig.boundaryPolygon,
