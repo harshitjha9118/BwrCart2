@@ -39,7 +39,7 @@ data class AuthSession(
 data class ProfileDto(
     val id: String = "",
     val role: String = "customer",
-    @Json(name = "full_name") val fullName: String = "",
+    @Json(name = "name") val fullName: String = "",
     val email: String? = null,
     val phone: String? = null,
     @Json(name = "avatar_url") val avatarUrl: String? = null,
@@ -61,10 +61,10 @@ data class ShopDto(
     val latitude: Double = 25.3778,
     val longitude: Double = 78.7364,
     @Json(name = "logo_url") val logoUrl: String? = null,
-    @Json(name = "cover_url") val coverUrl: String? = null,
+    @Json(name = "image_url") val coverUrl: String? = null,
     @Json(name = "is_pure_veg") val isPureVeg: Boolean = true,
     @Json(name = "is_open") val isOpen: Boolean = true,
-    @Json(name = "is_active") val isActive: Boolean = true
+    @Json(name = "active") val isActive: Boolean = true
 )
 
 @JsonClass(generateAdapter = true)
@@ -78,7 +78,7 @@ data class ProductDto(
     @Json(name = "price") val priceInr: Int = 0,
     @Json(name = "image_url") val imageUrl: String? = null,
     @Json(name = "is_veg") val isVeg: Boolean = true,
-    @Json(name = "is_available") val isAvailable: Boolean = true,
+    @Json(name = "available") val isAvailable: Boolean = true,
     @Json(name = "is_active") val isActive: Boolean = true
 )
 
@@ -139,7 +139,7 @@ data class AppSettingsDto(
     @Json(name = "open_hour_ist") val openHourIst: Int = 6,
     @Json(name = "close_hour_ist") val closeHourIst: Int = 22,
     @Json(name = "support_phone") val supportPhone: String = "9118572113",
-    @Json(name = "service_area_name") val serviceAreaName: String = "Barua Sagar, Jhansi (284201)",
+    @Json(name = "service_area") val serviceAreaName: String = "Barua Sagar, Jhansi (284201)",
     @Json(name = "request_expiry_seconds") val requestExpirySeconds: Int = 45
 )
 
@@ -194,8 +194,8 @@ data class OrderReviewDto(
     @Json(name = "order_id") val orderId: String = "",
     @Json(name = "customer_id") val customerId: String = "",
     @Json(name = "shop_id") val shopId: String? = null,
-    val stars: Int = 5,
-    val comment: String = "",
+    @Json(name = "rating") val stars: Int = 5,
+    @Json(name = "review") val comment: String = "",
     @Json(name = "created_at") val createdAt: String? = null
 )
 
