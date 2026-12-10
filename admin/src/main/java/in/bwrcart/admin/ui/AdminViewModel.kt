@@ -315,30 +315,23 @@ class AdminViewModel(
             var finalLogo = existingLogoUrl
             var finalCover = existingCoverUrl
             if (logoBytes != null) {
-                val up = repository.uploadImage("bwrcart-media", "shops/logo_${UUID.randomUUID()}.jpg", logoBytes, "image/jpeg")
+                val up = repository.uploadImage("product-images", "shops/logo_${UUID.randomUUID()}.jpg", logoBytes, "image/jpeg")
                 if (up is ApiResult.Success) finalLogo = up.data
                 else if (up is ApiResult.Error) emitMessage("Logo upload failed: ${up.message}")
             }
             if (coverBytes != null) {
-                val up = repository.uploadImage("bwrcart-media", "shops/cover_${UUID.randomUUID()}.jpg", coverBytes, "image/jpeg")
+                val up = repository.uploadImage("product-images", "shops/cover_${UUID.randomUUID()}.jpg", coverBytes, "image/jpeg")
                 if (up is ApiResult.Success) finalCover = up.data
                 else if (up is ApiResult.Error) emitMessage("Cover upload failed: ${up.message}")
             }
             val payload = mapOf(
                 "name" to name.trim(),
-                "service_tab" to serviceTab,
                 "category" to category,
-                "description" to description.trim(),
-                "contact_phone" to phone.trim().ifBlank { null },
                 "address" to address.trim(),
-                "locality" to locality.trim().ifBlank { "Barua Sagar" },
-                "latitude" to lat,
-                "longitude" to lng,
-                "is_pure_veg" to isPureVeg,
-                "is_open" to isOpen,
-                "is_active" to isActive,
-                "logo_url" to finalLogo,
-                "cover_url" to finalCover
+                "pickup_lat" to lat,
+                "pickup_lng" to lng,
+                "active" to (isActive && isOpen),
+                "image_url" to (finalCover ?: finalLogo)
             )
             val res = repository.saveShop(shopId, payload)
             _uiState.update { it.copy(isBusyAction = false) }
@@ -355,7 +348,7 @@ class AdminViewModel(
 
     fun toggleShopOpen(shop: ShopDto) {
         viewModelScope.launch {
-            when (val res = repository.saveShop(shop.id, mapOf("is_open" to !shop.isOpen))) {
+            when (val res = repository.saveShop(shop.id, mapOf("active" to !shop.isActive))) {
                 is ApiResult.Success -> {
                     emitMessage("${shop.name} marked ${if (!shop.isOpen) "Open" else "Closed"}")
                     syncNow()
@@ -367,7 +360,7 @@ class AdminViewModel(
 
     fun deactivateShop(shop: ShopDto) {
         viewModelScope.launch {
-            when (val res = repository.saveShop(shop.id, mapOf("is_active" to !shop.isActive))) {
+            when (val res = repository.saveShop(shop.id, mapOf("active" to !shop.isActive))) {
                 is ApiResult.Success -> {
                     emitMessage("${shop.name} ${if (!shop.isActive) "activated" else "deactivated"}")
                     syncNow()
@@ -397,7 +390,7 @@ class AdminViewModel(
             _uiState.update { it.copy(isBusyAction = true) }
             var finalImage = existingImageUrl
             if (imageBytes != null) {
-                val up = repository.uploadImage("bwrcart-media", "products/prod_${UUID.randomUUID()}.jpg", imageBytes, "image/jpeg")
+                val up = repository.uploadImage("product-images", "products/prod_${UUID.randomUUID()}.jpg", imageBytes, "image/jpeg")
                 if (up is ApiResult.Success) finalImage = up.data
                 else if (up is ApiResult.Error) emitMessage("Photo upload failed: ${up.message}")
             }
@@ -406,11 +399,8 @@ class AdminViewModel(
                 "name" to name.trim(),
                 "category" to category.trim().ifBlank { "General" },
                 "description" to description.trim(),
-                "pack_info" to packInfo.trim(),
-                "price_inr" to priceInr.coerceAtLeast(1),
-                "is_veg" to isVeg,
-                "is_available" to isAvailable,
-                "is_active" to isActive,
+                "price" to priceInr.coerceAtLeast(1),
+                "available" to (isAvailable && isActive),
                 "image_url" to finalImage
             )
             val res = repository.saveProduct(productId, payload)
@@ -428,7 +418,7 @@ class AdminViewModel(
 
     fun toggleProductAvailability(product: ProductDto) {
         viewModelScope.launch {
-            when (val res = repository.saveProduct(product.id, mapOf("is_available" to !product.isAvailable))) {
+            when (val res = repository.saveProduct(product.id, mapOf("available" to !product.isAvailable))) {
                 is ApiResult.Success -> {
                     emitMessage("${product.name} marked ${if (!product.isAvailable) "In Stock" else "Out of Stock"}")
                     syncNow()
