@@ -25,7 +25,8 @@ data class DetectedLocationResult(
     val landmark: String,
     val pinCode: String,
     val isWithinBoundary: Boolean,
-    val sourceNote: String
+    val sourceNote: String,
+    val houseNumber: String = ""
 )
 
 class LocationHelper(private val context: Context) {
@@ -115,8 +116,8 @@ class LocationHelper(private val context: Context) {
             .ifBlank { inferBaruaSagarZoneName(lat, lng) }
 
         val landmark = geocoded?.featureName
-            ?.takeIf { it.isNotBlank() && !it.all { ch -> ch.isDigit() } }
-            ?: inferNearbyLandmark(lat, lng)
+            ?.takeIf { it.isNotBlank() && !it.all { ch -> ch.isDigit() } && !it.contains("+") && it != geocoded.subThoroughfare }
+            ?: ""
 
         val within = BaruaSagarGeo.isWithinBaruaSagar(lat, lng, inferredPin)
 
@@ -127,7 +128,8 @@ class LocationHelper(private val context: Context) {
             landmark = landmark,
             pinCode = inferredPin,
             isWithinBoundary = within,
-            sourceNote = sourceNote
+            sourceNote = sourceNote,
+            houseNumber = geocoded?.subThoroughfare.orEmpty()
         )
     }
 
