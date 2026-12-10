@@ -1,0 +1,524 @@
+package com.example.ui.screens
+
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.ErrorOutline
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.LocationOn
+import androidx.compose.material.icons.rounded.MyLocation
+import androidx.compose.material.icons.rounded.Work
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableDoubleStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import com.example.data.model.AddressLabel
+import com.example.data.model.BaruaSagarGeo
+import com.example.data.model.SavedAddress
+import com.example.ui.components.BaruaSagarInteractiveMap
+import com.example.ui.theme.BwrBlack
+import com.example.ui.theme.BwrBorder
+import com.example.ui.theme.BwrCanvas
+import com.example.ui.theme.BwrCharcoal
+import com.example.ui.theme.BwrMuted
+import com.example.ui.theme.BwrRed
+import com.example.ui.theme.BwrRedSoft
+import com.example.ui.theme.BwrWhite
+import com.example.ui.theme.NonVegRed
+import com.example.ui.theme.VegGreen
+import com.example.ui.theme.VegGreenSoft
+import com.example.util.DetectedLocationResult
+import java.util.UUID
+
+@Composable
+fun LocationAddressScreen(
+    savedAddresses: List<SavedAddress>,
+    activeAddressId: String?,
+    detectingGps: Boolean,
+    onBack: () -> Unit,
+    onDetectGps: ((DetectedLocationResult) -> Unit) -> Unit,
+    onReverseGeocodePin: (Double, Double, (DetectedLocationResult) -> Unit) -> Unit,
+    onSaveAddress: (SavedAddress) -> Unit,
+    onSelectAddress: (String) -> Unit,
+    onDeleteAddress: (String) -> Unit
+) {
+    val active = savedAddresses.firstOrNull { it.id == activeAddressId } ?: savedAddresses.firstOrNull()
+
+    var editingId by remember { mutableStateOf<String?>(null) }
+    var pinLat by remember { mutableDoubleStateOf(active?.latitude ?: BaruaSagarGeo.CENTER_LAT) }
+    var pinLng by remember { mutableDoubleStateOf(active?.longitude ?: BaruaSagarGeo.CENTER_LNG) }
+    var houseNumber by remember { mutableStateOf(active?.houseNumber ?: "") }
+    var street by remember { mutableStateOf(active?.street ?: "Main Bazar, Barua Sagar") }
+    var landmark by remember { mutableStateOf(active?.landmark ?: "Near Fort Road") }
+    var pinCode by remember { mutableStateOf(active?.pinCode ?: BaruaSagarGeo.DEFAULT_PIN) }
+    var selectedLabel by remember { mutableStateOf(active?.label ?: AddressLabel.HOME) }
+    var formError by remember { mutableStateOf<String?>(null) }
+
+    val withinBoundary = remember(pinLat, pinLng, pinCode) {
+        BaruaSagarGeo.isWithinBaruaSagar(pinLat, pinLng, pinCode)
+    }
+
+    val applyDetected: (DetectedLocationResult) -> Unit = { detected ->
+        pinLat = detected.latitude
+        pinLng = detected.longitude
+        street = detected.street
+        landmark = detected.landmark
+        pinCode = detected.pinCode
+        formError = null
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        onDetectGps(applyDetected)
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(BwrCanvas)
+    ) {
+        // Top App Bar
+        Surface(color = BwrWhite, shadowElevation = 2.dp) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .statusBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 8.dp)
+            ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("location_back_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
+                        contentDescription = "Back",
+                        tint = BwrBlack
+                    )
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Delivery Location",
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                        color = BwrBlack
+                    )
+                    Text(
+                        text = "Exclusively serving Barua Sagar, Jhansi (284201)",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = BwrMuted
+                    )
+                }
+            }
+        }
+
+        LazyColumn(
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier
+                .weight(1f)
+                .navigationBarsPadding()
+        ) {
+            // GPS Auto-Detect Button
+            item(key = "gps_button") {
+                OutlinedButton(
+                    onClick = {
+                        permissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, BwrRed),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = BwrWhite,
+                        contentColor = BwrRed
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .testTag("detect_gps_btn")
+                ) {
+                    if (detectingGps) {
+                        CircularProgressIndicator(
+                            color = BwrRed,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Detecting GPS & PIN code…", style = MaterialTheme.typography.labelLarge)
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.MyLocation,
+                            contentDescription = "Auto-detect GPS",
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Use Current GPS Location", style = MaterialTheme.typography.labelLarge)
+                    }
+                }
+            }
+
+            // Interactive Barua Sagar Map with Adjustable Pin
+            item(key = "interactive_map") {
+                BaruaSagarInteractiveMap(
+                    pinLat = pinLat,
+                    pinLng = pinLng,
+                    interactivePinSelection = true,
+                    onPinMoved = { newLat, newLng ->
+                        pinLat = newLat
+                        pinLng = newLng
+                        onReverseGeocodePin(newLat, newLng, applyDetected)
+                    },
+                    onRecenterClick = {
+                        permissionLauncher.launch(
+                            arrayOf(
+                                Manifest.permission.ACCESS_FINE_LOCATION,
+                                Manifest.permission.ACCESS_COARSE_LOCATION
+                            )
+                        )
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(210.dp)
+                )
+            }
+
+            // Delivery Boundary Verification Banner
+            item(key = "boundary_status") {
+                Surface(
+                    color = if (withinBoundary) VegGreenSoft else BwrRedSoft,
+                    shape = RoundedCornerShape(12.dp),
+                    border = BorderStroke(1.dp, if (withinBoundary) VegGreen.copy(alpha = 0.35f) else NonVegRed.copy(alpha = 0.35f)),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (withinBoundary) Icons.Rounded.CheckCircle else Icons.Rounded.ErrorOutline,
+                            contentDescription = null,
+                            tint = if (withinBoundary) VegGreen else NonVegRed,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column {
+                            Text(
+                                text = if (withinBoundary) "Delivery Available Here" else "Outside Barua Sagar Delivery Boundary",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = if (withinBoundary) VegGreen else NonVegRed
+                            )
+                            Text(
+                                text = if (withinBoundary) {
+                                    "Pin (${String.format("%.4f", pinLat)}, ${String.format("%.4f", pinLng)}) is verified within Barua Sagar (PIN 284201)."
+                                } else {
+                                    "BwrCart currently delivers exclusively inside Barua Sagar (PIN 284201). Move pin inside the green circle."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = BwrCharcoal
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Address Details Editor Form
+            item(key = "address_form") {
+                Surface(
+                    color = BwrWhite,
+                    shape = RoundedCornerShape(16.dp),
+                    border = BorderStroke(1.dp, BwrBorder),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.padding(14.dp)
+                    ) {
+                        Text(
+                            text = if (editingId == null) "Add / Confirm Address Details" else "Edit Saved Address",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = BwrBlack
+                        )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            AddressLabel.entries.forEach { label ->
+                                val selected = selectedLabel == label
+                                FilterChip(
+                                    selected = selected,
+                                    onClick = { selectedLabel = label },
+                                    leadingIcon = {
+                                        Icon(
+                                            imageVector = when (label) {
+                                                AddressLabel.HOME -> Icons.Rounded.Home
+                                                AddressLabel.WORK -> Icons.Rounded.Work
+                                                AddressLabel.OTHER -> Icons.Rounded.LocationOn
+                                            },
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    },
+                                    label = { Text(label.displayName) },
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        selectedContainerColor = BwrRedSoft,
+                                        selectedLabelColor = BwrRed,
+                                        selectedLeadingIconColor = BwrRed
+                                    ),
+                                    modifier = Modifier.testTag("label_chip_${label.name.lowercase()}")
+                                )
+                            }
+                        }
+
+                        OutlinedTextField(
+                            value = houseNumber,
+                            onValueChange = { houseNumber = it; formError = null },
+                            label = { Text("House / Flat / Shop Number *") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("input_house_number")
+                        )
+
+                        OutlinedTextField(
+                            value = street,
+                            onValueChange = { street = it; formError = null },
+                            label = { Text("Street / Mohalla / Colony *") },
+                            singleLine = true,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("input_street")
+                        )
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            OutlinedTextField(
+                                value = landmark,
+                                onValueChange = { landmark = it },
+                                label = { Text("Landmark") },
+                                singleLine = true,
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1.4f)
+                                    .testTag("input_landmark")
+                            )
+                            OutlinedTextField(
+                                value = pinCode,
+                                onValueChange = { input ->
+                                    val digits = input.filter { it.isDigit() }.take(6)
+                                    pinCode = digits
+                                    formError = null
+                                },
+                                label = { Text("PIN Code *") },
+                                singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .testTag("input_pincode")
+                            )
+                        }
+
+                        if (formError != null) {
+                            Text(
+                                text = formError!!,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = NonVegRed
+                            )
+                        }
+
+                        Button(
+                            onClick = {
+                                when {
+                                    houseNumber.isBlank() -> formError = "Enter your house, flat, or shop number."
+                                    street.isBlank() -> formError = "Enter your street or locality in Barua Sagar."
+                                    pinCode.length != 6 -> formError = "Enter a valid 6-digit PIN code (284201)."
+                                    !withinBoundary -> formError = "Pin or PIN code is outside Barua Sagar (284201) delivery zone."
+                                    else -> {
+                                        val address = SavedAddress(
+                                            id = editingId ?: "addr_${UUID.randomUUID()}",
+                                            label = selectedLabel,
+                                            houseNumber = houseNumber.trim(),
+                                            street = street.trim(),
+                                            landmark = landmark.trim(),
+                                            pinCode = pinCode.trim(),
+                                            latitude = pinLat,
+                                            longitude = pinLng,
+                                            isWithinBoundary = true
+                                        )
+                                        onSaveAddress(address)
+                                        editingId = null
+                                    }
+                                }
+                            },
+                            colors = ButtonDefaults.buttonColors(containerColor = BwrRed),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("save_address_btn")
+                        ) {
+                            Text(
+                                text = if (editingId == null) "Save & Deliver Here" else "Update Saved Address",
+                                style = MaterialTheme.typography.labelLarge
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Saved Addresses List
+            if (savedAddresses.isNotEmpty()) {
+                item(key = "saved_header") {
+                    Text(
+                        text = "Saved Addresses (${savedAddresses.size})",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = BwrBlack
+                    )
+                }
+
+                items(savedAddresses, key = { it.id }) { addr ->
+                    val isSelected = addr.id == activeAddressId
+                    Surface(
+                        color = BwrWhite,
+                        shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(
+                            width = if (isSelected) 1.6.dp else 1.dp,
+                            color = if (isSelected) BwrRed else BwrBorder
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                onSelectAddress(addr.id)
+                                onBack()
+                            }
+                            .testTag("saved_addr_${addr.id}")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(12.dp)
+                        ) {
+                            Icon(
+                                imageVector = when (addr.label) {
+                                    AddressLabel.HOME -> Icons.Rounded.Home
+                                    AddressLabel.WORK -> Icons.Rounded.Work
+                                    AddressLabel.OTHER -> Icons.Rounded.LocationOn
+                                },
+                                contentDescription = addr.label.displayName,
+                                tint = if (isSelected) BwrRed else BwrCharcoal,
+                                modifier = Modifier.size(22.dp)
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Text(
+                                        text = addr.label.displayName,
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = BwrBlack
+                                    )
+                                    if (isSelected) {
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Surface(
+                                            color = BwrRedSoft,
+                                            shape = RoundedCornerShape(5.dp)
+                                        ) {
+                                            Text(
+                                                text = "SELECTED",
+                                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = BwrRed,
+                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = addr.fullAddress,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = BwrMuted
+                                )
+                            }
+                            IconButton(
+                                onClick = {
+                                    editingId = addr.id
+                                    houseNumber = addr.houseNumber
+                                    street = addr.street
+                                    landmark = addr.landmark
+                                    pinCode = addr.pinCode
+                                    selectedLabel = addr.label
+                                    pinLat = addr.latitude
+                                    pinLng = addr.longitude
+                                }
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Edit,
+                                    contentDescription = "Edit address",
+                                    tint = BwrCharcoal,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            if (savedAddresses.size > 1) {
+                                IconButton(onClick = { onDeleteAddress(addr.id) }) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Delete address",
+                                        tint = BwrMuted,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

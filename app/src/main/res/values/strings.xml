@@ -1,0 +1,20 @@
+<resources>
+    <string name="app_name">BwrCart</string>
+    <string name="tagline_barua_sagar">Barua Sagar\'s Own Delivery • Jhansi</string>
+    <string name="service_hours_label">Open 6:00 AM – 10:00 PM IST</string>
+    <string name="support_phone_display">9118572113</string>
+    <string name="nav_explore">Explore</string>
+    <string name="nav_cart">Cart</string>
+    <string name="nav_orders">Orders</string>
+    <string name="nav_profile">Profile</string>
+    <string name="tab_food">Food</string>
+    <string name="tab_grocery">Grocery</string>
+    <string name="search_placeholder">Search dishes, sweets, groceries, stationery…</string>
+    <string name="sample_preview_notice">Sample catalog preview — connect Supabase for live stores, availability &amp; pricing</string>
+    <string name="cod_only_label">Cash on Delivery</string>
+    <string name="cod_only_subtitle">Pay in cash directly to your BwrCart rider upon delivery</string>
+    <string name="notification_channel_orders">Order Updates</string>
+    <string name="notification_channel_orders_desc">Live updates on order acceptance, preparation, rider pickup, and delivery</string>
+    <string name="notification_channel_general">Store Updates</string>
+    <string name="notification_channel_general_desc">Service hours and Barua Sagar store announcements</string>
+</resources>

@@ -1,0 +1,6 @@
+{
+  "name": "BwrCart",
+  "description": "Food, sweets, grocery, and stationery delivery customer app exclusively for Barua Sagar, Jhansi, India.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
