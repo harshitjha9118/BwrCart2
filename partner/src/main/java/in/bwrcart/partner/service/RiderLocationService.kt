@@ -31,6 +31,8 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
+import `in`.bwrcart.core.model.ApiResult
 import android.location.Location
 import android.os.SystemClock
 
@@ -46,6 +48,8 @@ class RiderLocationService : Service() {
     private var locationCallback: LocationCallback? = null
     @Volatile private var latestLocation: Location? = null
     private var heartbeat: Job? = null
+    private var dispatchJob: Job? = null
+    private val alertedOrders = mutableSetOf<String>()
 
     override fun onCreate() {
         super.onCreate()
@@ -97,6 +101,39 @@ class RiderLocationService : Service() {
         }
         locationCallback = callback
         fusedClient.requestLocationUpdates(request, callback, Looper.getMainLooper())
+        dispatchJob = serviceScope.launch {
+            val app = application as? PartnerApplication ?: return@launch
+            var ringingId: String? = null
+            var ringUntil = 0L
+            while (true) {
+                val session = app.repository.sessionFlow.first()
+                if (!session.isAuthenticated) break
+                val result = app.repository.syncPartnerDashboard(session.userId, true)
+                if (result is ApiResult.Success) {
+                    val snap = result.data
+                    val offers = if (snap.riderLive?.isOnline == true) snap.availableOffers else emptyList()
+                    val now = SystemClock.elapsedRealtime()
+                    if (ringingId != null && (now >= ringUntil || offers.none { it.id == ringingId })) {
+                        app.alertManager.stopAlertImmediately()
+                        ringingId = null
+                    }
+                    val offer = offers.firstOrNull { it.id !in alertedOrders }
+                    if (ringingId == null && offer != null) {
+                        alertedOrders.add(offer.id)
+                        ringingId = offer.id
+                        ringUntil = now + snap.settings.requestExpirySeconds.coerceIn(15, 120) * 1000L
+                        app.alertManager.startRepeatingAlert()
+                        PartnerNotificationHelper.showDispatchNotification(this@RiderLocationService, offer.id, "New delivery request", "Open BwrCart Partner to accept or reject")
+                    }
+                }
+                if (ringingId != null && SystemClock.elapsedRealtime() >= ringUntil) {
+                    app.alertManager.stopAlertImmediately()
+                    ringingId = null
+                }
+                delay(5_000L)
+            }
+            app.alertManager.stopAlertImmediately()
+        }
         heartbeat = serviceScope.launch {
             val app = application as? PartnerApplication ?: return@launch
             while (true) {
@@ -110,6 +147,9 @@ class RiderLocationService : Service() {
     }
 
     private fun stopTrackingAndService() {
+        dispatchJob?.cancel()
+        dispatchJob = null
+        (application as? PartnerApplication)?.alertManager?.stopAlertImmediately()
         heartbeat?.cancel()
         heartbeat = null
         latestLocation = null
@@ -147,6 +187,7 @@ class RiderLocationService : Service() {
 
     override fun onDestroy() {
         locationCallback?.let { fusedClient.removeLocationUpdates(it) }
+        (application as? PartnerApplication)?.alertManager?.stopAlertImmediately()
         serviceScope.cancel()
         super.onDestroy()
     }
