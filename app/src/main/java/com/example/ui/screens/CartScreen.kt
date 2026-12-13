@@ -61,6 +61,7 @@ import com.example.ui.theme.VegGreenSoft
 @Composable
 fun CartScreen(
     cartItems: List<CartItem>,
+    dietaryLabels: Map<String, Boolean?>,
     deliveryFeeInr: Int,
     onUpdateQuantity: (String, Int) -> Unit,
     onRemoveItem: (String) -> Unit,
@@ -197,7 +198,7 @@ fun CartScreen(
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    VegNonVegIndicator(isVeg = item.isVeg, size = 13.dp)
+                                    VegNonVegIndicator(isVeg = dietaryLabels[item.productId], size = 13.dp)
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = item.name,

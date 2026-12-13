@@ -26,7 +26,7 @@ class StorefrontDeviceTest {
         for (index in 0 until node.childCount) node.getChild(index)?.let { yieldAll(nodes(it)) }
     }
 
-    private fun find(label: String, scroll: Boolean = false): Rect {
+    private fun find(label: String, scroll: Boolean = false): AccessibilityNodeInfo {
         val end = SystemClock.elapsedRealtime() + 45_000
         var visible = listOf<String>()
         while (SystemClock.elapsedRealtime() < end) {
@@ -36,10 +36,10 @@ class StorefrontDeviceTest {
             if (element != null) {
                 val rect = Rect()
                 element.getBoundsInScreen(rect)
-                if (!rect.isEmpty) return rect
+                if (!rect.isEmpty && (!scroll || rect.bottom < 1570)) return element
             }
             if (scroll && visible.any { it == "Explore" || it == "Search filters" }) {
-                shell("input swipe 540 1550 540 1000 400")
+                shell("input swipe 540 1430 540 1010 650")
             }
             SystemClock.sleep(600)
         }
@@ -47,8 +47,11 @@ class StorefrontDeviceTest {
     }
 
     private fun tap(label: String, scroll: Boolean = false) {
-        val bounds = find(label, scroll)
-        shell("input tap ${bounds.centerX()} ${bounds.centerY()}")
+        val node = find(label, scroll)
+        val action = generateSequence(node) { it.parent }.firstOrNull { it.isClickable }
+        check(action != null && action.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
+            "Could not activate $label"
+        }
         SystemClock.sleep(1100)
     }
 
@@ -77,8 +80,10 @@ class StorefrontDeviceTest {
             back()
             find("Explore the menu", scroll = true)
             capture("Home")
+            find("ADD", scroll = true)
+            capture("Menu")
             tap("ADD", scroll = true)
-            tap("Cart")
+            tap("View Cart")
             find("Your Cart")
             capture("Cart")
             tap("Proceed to Checkout")

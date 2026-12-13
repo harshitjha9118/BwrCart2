@@ -149,6 +149,11 @@ fun BwrCartApp(
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+    LaunchedEffect(Unit) {
+        viewModel.notificationOrders.collect { id ->
+            navController.navigate(Routes.orderTracking(id)) { launchSingleTop = true }
+        }
+    }
     var locationPromptShown by rememberSaveable { mutableStateOf(false) }
     var showLocationPrompt by rememberSaveable { mutableStateOf(false) }
     val context = androidx.compose.ui.platform.LocalContext.current
@@ -174,6 +179,9 @@ fun BwrCartApp(
                 Spacer(Modifier.height(16.dp))
             }
         }
+    }
+    LaunchedEffect(currentRoute) {
+        if (currentRoute == Routes.ORDERS) viewModel.refreshOrders()
     }
     val showBottomBar = currentRoute in setOf(Routes.EXPLORE, Routes.CART, Routes.ORDERS, Routes.PROFILE)
 
@@ -378,18 +386,19 @@ fun BwrCartApp(
 
                 composable(Routes.CART) {
                     Box(Modifier.padding(bottom = innerPadding.calculateBottomPadding())) {
-                    CartScreen(
-                        cartItems = cartItems,
-                        deliveryFeeInr = storefrontConfig.deliveryFeeInr,
-                        onUpdateQuantity = viewModel::updateCartQuantity,
-                        onRemoveItem = viewModel::removeCartItem,
-                        onAddMoreFromStore = { storeId -> navController.navigate(Routes.storeDetail(storeId)) },
-                        onBrowseExplore = { navigateToTab(Routes.EXPLORE) },
-                        onProceedToCheckout = {
-                            navController.navigate(Routes.CHECKOUT) { launchSingleTop = true }
-                        },
-                        bottomContentPadding = 0.dp
-                    )
+                        CartScreen(
+                            cartItems = cartItems,
+                            dietaryLabels = remember(products) { products.associate { it.id to it.isVeg } },
+                            deliveryFeeInr = storefrontConfig.deliveryFeeInr,
+                            onUpdateQuantity = viewModel::updateCartQuantity,
+                            onRemoveItem = viewModel::removeCartItem,
+                            onAddMoreFromStore = { storeId -> navController.navigate(Routes.storeDetail(storeId)) },
+                            onBrowseExplore = { navigateToTab(Routes.EXPLORE) },
+                            onProceedToCheckout = {
+                                navController.navigate(Routes.CHECKOUT) { launchSingleTop = true }
+                            },
+                            bottomContentPadding = 0.dp
+                        )
                     }
                 }
 
@@ -440,6 +449,9 @@ fun BwrCartApp(
                     arguments = listOf(navArgument("orderId") { type = NavType.StringType })
                 ) { backStackEntry ->
                     val orderId = backStackEntry.arguments?.getString("orderId").orEmpty()
+                    androidx.compose.runtime.DisposableEffect(orderId) {
+                        onDispose { viewModel.stopTracking(orderId) }
+                    }
                     val currentOrder = trackedOrder?.takeIf { it.id == orderId }
                         ?: orders.firstOrNull { it.id == orderId }
 

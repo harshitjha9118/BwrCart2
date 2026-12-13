@@ -35,6 +35,8 @@ import `in`.bwrcart.core.network.PlaceLocalOrderRpcRequest
 import `in`.bwrcart.core.network.ReviewOrderRpcRequest
 import `in`.bwrcart.core.network.SupabaseGateway
 import `in`.bwrcart.core.network.orderChanges
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -111,36 +113,30 @@ class BwrCartRepository(
             subtitle = "Daily kitchen essentials, fresh produce & school stationery",
             ctaLabel = "Shop Grocery",
             targetServiceTab = ServiceTab.GROCERY,
-            targetCategoryId = StoreCategory.STATIONERY.id,
+            targetCategoryId = null,
             imageRes = R.drawable.img_grocery_stationery_1796866626478
         )
     )
 
-    suspend fun fetchLiveCatalog(): ApiResult<CatalogSnapshot> {
-        val shopsRes = gateway.publicCall { api, bearer ->
-            api.getShops(
-                apiKey = gateway.config.supabaseAnonKey,
-                bearer = bearer,
-                activeFilter = "eq.true"
-            )
-        }
-        if (shopsRes is ApiResult.Error) return shopsRes
-
-        val productsRes = gateway.publicCall { api, bearer ->
-            api.getProducts(
-                apiKey = gateway.config.supabaseAnonKey,
-                bearer = bearer,
-                activeFilter = "eq.true"
-            )
-        }
-        if (productsRes is ApiResult.Error) return productsRes
-
-        val settingsRes = gateway.publicCall { api, bearer ->
-            api.getSettings(apiKey = gateway.config.supabaseAnonKey, bearer = bearer)
-        }
-        val boundaryRes = gateway.publicCall { api, bearer ->
-            api.getDeliveryBoundary(apiKey = gateway.config.supabaseAnonKey, bearer = bearer)
-        }
+    suspend fun fetchLiveCatalog(): ApiResult<CatalogSnapshot> = coroutineScope {
+        val shopsTask = async { gateway.publicCall { api, bearer ->
+            api.getShops(gateway.config.supabaseAnonKey, bearer, activeFilter = "eq.true")
+        } }
+        val productsTask = async { gateway.publicCall { api, bearer ->
+            api.getProducts(gateway.config.supabaseAnonKey, bearer, activeFilter = "eq.true")
+        } }
+        val settingsTask = async { gateway.publicCall { api, bearer ->
+            api.getSettings(gateway.config.supabaseAnonKey, bearer)
+        } }
+        val boundaryTask = async { gateway.publicCall { api, bearer ->
+            api.getDeliveryBoundary(gateway.config.supabaseAnonKey, bearer)
+        } }
+        val shopsRes = shopsTask.await()
+        if (shopsRes is ApiResult.Error) return@coroutineScope shopsRes
+        val productsRes = productsTask.await()
+        if (productsRes is ApiResult.Error) return@coroutineScope productsRes
+        val settingsRes = settingsTask.await()
+        val boundaryRes = boundaryTask.await()
 
         val shops = (shopsRes as ApiResult.Success).data.map { it.toStore() }
         val shopNameMap = shops.associate { it.id to it.name }
@@ -163,7 +159,7 @@ class BwrCartRepository(
             boundaryPolygon = polygon
         )
 
-        return ApiResult.Success(CatalogSnapshot(stores = shops, products = products, config = config))
+        ApiResult.Success(CatalogSnapshot(stores = shops, products = products, config = config))
     }
 
     suspend fun verifyDeliveryBoundaryServer(lat: Double, lng: Double): ApiResult<Boolean> {
@@ -215,6 +211,7 @@ class BwrCartRepository(
         }
         if (ordersRes is ApiResult.Error) return ordersRes
         val dto = (ordersRes as ApiResult.Success).data.firstOrNull() ?: return ApiResult.Success(null)
+        if (dto.status != "delivered") return ApiResult.Success(dto.toDomain())
         val reviewsRes = gateway.authorizedCall { bearer ->
             gateway.api!!.getOrderReviews(
                 apiKey = gateway.config.supabaseAnonKey,
@@ -271,9 +268,13 @@ class BwrCartRepository(
         val cleanPhone = customerPhone.filter { it.isDigit() }
         if (cleanName.length < 2) return ApiResult.Error("Enter the recipient's full name.")
         if (cleanPhone.length != 10) return ApiResult.Error("Enter a valid 10-digit mobile number.")
+        if (address.fullAddress.length > 500) return ApiResult.Error("Shorten your address to 500 characters.")
 
         val currentCart = cartDao.getCartItemsSnapshot()
         if (currentCart.isEmpty()) return ApiResult.Error("Your cart is empty.")
+        if (currentCart.size > 50 || currentCart.any { it.quantity !in 1..20 }) {
+            return ApiResult.Error("Choose up to 50 products and 20 units of each.")
+        }
 
         // Server-side boundary verification before submitting order
         val boundaryCheck = verifyDeliveryBoundaryServer(address.latitude, address.longitude)
@@ -337,7 +338,7 @@ class BwrCartRepository(
                 payload = ReviewOrderRpcRequest(
                     orderId = orderId,
                     stars = stars.coerceIn(1, 5),
-                    comment = comment.trim().take(300)
+                    comment = comment.trim().take(500)
                 )
             )
         }
@@ -366,7 +367,7 @@ class BwrCartRepository(
                 packInfo = product.packInfo,
                 unitPriceInr = product.priceInr,
                 quantity = newQty.coerceAtMost(20),
-                isVeg = product.isVeg,
+                isVeg = product.isVeg == true,
                 imageUrl = product.remoteImageUrl,
                 fallbackImageRes = product.fallbackImageRes
             )
@@ -401,7 +402,7 @@ class BwrCartRepository(
                     packInfo = live.packInfo,
                     unitPriceInr = live.priceInr,
                     quantity = snap.quantity.coerceIn(1, 20),
-                    isVeg = live.isVeg,
+                    isVeg = live.isVeg == true,
                     imageUrl = live.remoteImageUrl,
                     fallbackImageRes = live.fallbackImageRes
                 )

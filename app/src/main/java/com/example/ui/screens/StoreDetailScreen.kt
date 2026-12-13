@@ -109,7 +109,7 @@ fun StoreDetailScreen(
         val q = menuSearch.trim().lowercase()
         products
             .filter { p ->
-                val vegOk = !vegOnly || p.isVeg
+                val vegOk = !vegOnly || p.isVeg == true
                 val queryOk = q.isEmpty() ||
                     p.name.lowercase().contains(q) ||
                     p.description.lowercase().contains(q) ||
@@ -240,7 +240,7 @@ fun StoreDetailScreen(
                                     }
                                 }
                             }
-                            if (!store.isPureVeg) {
+                            if (!store.isPureVeg && products.any { it.isVeg == true }) {
                                 FilterChip(
                                     selected = vegOnly,
                                     onClick = { vegOnly = !vegOnly },

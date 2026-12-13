@@ -220,7 +220,7 @@ fun HomeScreen(
         allProducts.filter { prod ->
             val inTab = prod.storeId in tabStoreIds
             val matchesFilter = when (homeState.selectedFilter) {
-                QuickFilter.PURE_VEG -> prod.isVeg
+                QuickFilter.PURE_VEG -> prod.isVeg == true
                 QuickFilter.UNDER_200 -> prod.priceInr <= 200
                 else -> true
             }
@@ -790,7 +790,7 @@ private fun LiveProductRecommendationCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-                Surface(
+                if (product.isVeg != null) Surface(
                     color = BwrWhite.copy(alpha = 0.92f),
                     shape = RoundedCornerShape(6.dp),
                     modifier = Modifier.align(Alignment.TopStart).padding(7.dp)

@@ -123,7 +123,7 @@ class PartnerViewModel(
     private var pollingJob: Job? = null
     private var realtimeJob: Job? = null
 
-    fun verifySessionOnLaunch(onResult: (Boolean) -> Unit) {
+    fun verifySessionOnLaunch(onRetryNeeded: (String) -> Unit, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
             when (val res = repository.verifyActiveRiderSession()) {
                 is ApiResult.Success -> {
@@ -132,6 +132,10 @@ class PartnerViewModel(
                     onResult(true)
                 }
                 is ApiResult.Error -> {
+                    if (!res.isAuthError && isConfigured) {
+                        onRetryNeeded(res.message)
+                        return@launch
+                    }
                     stopAllActiveServices()
                     onResult(false)
                 }

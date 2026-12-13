@@ -63,10 +63,11 @@ import com.example.ui.theme.BwrWhite
 
 @Composable
 fun VegNonVegIndicator(
-    isVeg: Boolean,
+    isVeg: Boolean?,
     size: Dp = 15.dp,
     modifier: Modifier = Modifier
 ) {
+    if (isVeg == null) return
     Image(
         painter = painterResource(id = if (isVeg) R.drawable.ic_veg_mark else R.drawable.ic_nonveg_mark),
         contentDescription = if (isVeg) "Vegetarian" else "Non-vegetarian",

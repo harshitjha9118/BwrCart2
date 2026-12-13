@@ -181,9 +181,9 @@ class AdminViewModel(
     private var pollingJob: Job? = null
     private var realtimeJob: Job? = null
     private var syncJob: Job? = null
-    private var knownOrderIds: Set<String> = emptySet()
+    private var knownOrderIds: Set<String>? = null
 
-    fun verifySessionOnLaunch(onResult: (Boolean) -> Unit) {
+    fun verifySessionOnLaunch(onRetryNeeded: (String) -> Unit, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
             when (val res = repository.verifyActiveAdminSession()) {
                 is ApiResult.Success -> {
@@ -191,6 +191,10 @@ class AdminViewModel(
                     onResult(true)
                 }
                 is ApiResult.Error -> {
+                    if (!res.isAuthError && isConfigured) {
+                        onRetryNeeded(res.message)
+                        return@launch
+                    }
                     pollingJob?.cancel()
                     onResult(false)
                 }
@@ -240,7 +244,7 @@ class AdminViewModel(
                 is ApiResult.Success -> {
                     val snap = res.data
                     val newIds = snap.orders.map { it.id }.toSet()
-                    if (knownOrderIds.isNotEmpty() && (newIds - knownOrderIds).isNotEmpty() && _uiState.value.newOrderSoundEnabled) {
+                    if (knownOrderIds != null && (newIds - knownOrderIds.orEmpty()).isNotEmpty() && _uiState.value.newOrderSoundEnabled) {
                         playNewOrderChime()
                         emitMessage("New Barua Sagar order received!")
                     }
@@ -333,7 +337,6 @@ class AdminViewModel(
                 "name" to name.trim(),
                 "category" to category,
                 "address" to address.trim(),
-
                 "active" to (isActive && isOpen),
                 "image_url" to (finalCover ?: finalLogo)
             ) + if (lat.isFinite() && lng.isFinite()) mapOf("pickup_lat" to lat, "pickup_lng" to lng) else emptyMap()
@@ -354,19 +357,7 @@ class AdminViewModel(
         viewModelScope.launch {
             when (val res = repository.saveShop(shop.id, mapOf("active" to !shop.isActive))) {
                 is ApiResult.Success -> {
-                    emitMessage("${shop.name} marked ${if (!shop.isOpen) "Open" else "Closed"}")
-                    syncNow()
-                }
-                is ApiResult.Error -> emitMessage(res.message)
-            }
-        }
-    }
-
-    fun deactivateShop(shop: ShopDto) {
-        viewModelScope.launch {
-            when (val res = repository.saveShop(shop.id, mapOf("active" to !shop.isActive))) {
-                is ApiResult.Success -> {
-                    emitMessage("${shop.name} ${if (!shop.isActive) "activated" else "deactivated"}")
+                    emitMessage("${shop.name} marked ${if (!shop.isActive) "Open" else "Closed"}")
                     syncNow()
                 }
                 is ApiResult.Error -> emitMessage(res.message)
@@ -545,7 +536,7 @@ class AdminViewModel(
             )
             when (res) {
                 is ApiResult.Success -> {
-                    emitMessage("Rider access permanently revoked")
+                    emitMessage("Rider access revoked")
                     syncNow()
                 }
                 is ApiResult.Error -> emitMessage(res.message)
@@ -675,7 +666,7 @@ class AdminViewModel(
             realtimeJob?.cancel()
             syncJob?.cancel()
             repository.signOutAdmin()
-            knownOrderIds = emptySet()
+            knownOrderIds = null
             _uiState.value = AdminUiState()
             emitMessage("Signed out from BwrCart Admin")
             onSignedOut()

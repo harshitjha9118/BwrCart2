@@ -25,6 +25,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -139,8 +143,20 @@ fun PartnerApp(viewModel: PartnerViewModel) {
     ) { innerPadding ->
         NavHost(navController = navController, startDestination = PartnerRoutes.SPLASH) {
             composable(PartnerRoutes.SPLASH) {
-                PartnerSplashScreen {
-                    viewModel.verifySessionOnLaunch { valid ->
+                var error by remember { mutableStateOf<String?>(null) }
+                val retryMessage = error
+                if (retryMessage != null) {
+                    AlertDialog(
+                        onDismissRequest = {},
+                        title = { Text("Couldn’t verify your session") },
+                        text = { Text(retryMessage) },
+                        confirmButton = { TextButton(onClick = { error = null }) { Text("Retry") } },
+                        dismissButton = {
+                            TextButton(onClick = { viewModel.signOut { error = null } }) { Text("Sign out") }
+                        }
+                    )
+                } else PartnerSplashScreen {
+                    viewModel.verifySessionOnLaunch(onRetryNeeded = { error = it }) { valid ->
                         val dest = if (valid) PartnerRoutes.HOME else PartnerRoutes.LOGIN
                         navController.navigate(dest) {
                             popUpTo(PartnerRoutes.SPLASH) { inclusive = true }

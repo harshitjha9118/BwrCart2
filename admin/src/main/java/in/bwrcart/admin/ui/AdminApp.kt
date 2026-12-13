@@ -27,6 +27,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
@@ -142,8 +146,20 @@ fun AdminApp(viewModel: AdminViewModel) {
     ) { innerPadding ->
         NavHost(navController = navController, startDestination = AdminRoutes.SPLASH) {
             composable(AdminRoutes.SPLASH) {
-                AdminSplashScreen {
-                    viewModel.verifySessionOnLaunch { valid ->
+                var error by remember { mutableStateOf<String?>(null) }
+                val retryMessage = error
+                if (retryMessage != null) {
+                    AlertDialog(
+                        onDismissRequest = {},
+                        title = { Text("Couldn’t verify your session") },
+                        text = { Text(retryMessage) },
+                        confirmButton = { TextButton(onClick = { error = null }) { Text("Retry") } },
+                        dismissButton = {
+                            TextButton(onClick = { viewModel.signOut { error = null } }) { Text("Sign out") }
+                        }
+                    )
+                } else AdminSplashScreen {
+                    viewModel.verifySessionOnLaunch(onRetryNeeded = { error = it }) { valid ->
                         val dest = if (valid) AdminRoutes.DASHBOARD else AdminRoutes.LOGIN
                         navController.navigate(dest) {
                             popUpTo(AdminRoutes.SPLASH) { inclusive = true }
@@ -192,7 +208,6 @@ fun AdminApp(viewModel: AdminViewModel) {
                     uiState = uiState,
                     onSaveShop = viewModel::saveShop,
                     onToggleShopOpen = viewModel::toggleShopOpen,
-                    onToggleShopActive = viewModel::deactivateShop,
                     onSaveProduct = viewModel::saveProduct,
                     onToggleProductStock = viewModel::toggleProductAvailability,
                     onBulkStockUpdate = viewModel::bulkToggleShopStock,
@@ -205,6 +220,7 @@ fun AdminApp(viewModel: AdminViewModel) {
                     uiState = uiState,
                     onRefresh = { viewModel.syncNow(false) },
                     onCreateRider = viewModel::createRider,
+                    onUpdateRider = viewModel::updateRiderProfile,
                     onSetRiderActive = viewModel::setRiderActive,
                     onRemoveRiderAccess = viewModel::removeRiderAccess,
                     bottomContentPadding = innerPadding.calculateBottomPadding()

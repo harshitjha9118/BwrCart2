@@ -83,7 +83,7 @@ data class ProductDto(
     @Json(name = "pack_info") val packInfo: String = "",
     @Json(name = "price") val priceInr: Int = 0,
     @Json(name = "image_url") val imageUrl: String? = null,
-    @Json(name = "is_veg") val isVeg: Boolean = true,
+    @Json(name = "is_veg") val isVeg: Boolean? = null,
     @Json(name = "available") val isAvailable: Boolean = true,
     @Json(name = "is_active") val isActive: Boolean = true
 )
@@ -129,8 +129,8 @@ data class OrderDto(
     val street: String = "",
     val landmark: String = "",
     @Json(name = "pin_code") val pinCode: String = "",
-    @Json(name = "delivery_lat") val deliveryLat: Double = Double.NaN,
-    @Json(name = "delivery_lng") val deliveryLng: Double = Double.NaN,
+    @Json(name = "delivery_lat") val dropLat: Double? = null,
+    @Json(name = "delivery_lng") val dropLng: Double? = null,
     @Json(name = "pickup_instructions") val pickupInstructions: String = "",
     @Json(name = "rejected_rider_ids") val rejectedRiderIds: List<String> = emptyList(),
     @Json(name = "offer_expires_at") val offerExpiresAt: String? = null,
@@ -143,6 +143,8 @@ data class OrderDto(
     val needsResponse get() = status == "assigned" && riderAcceptedAt == null
     val inProgress get() = !needsResponse && status in setOf("assigned", "arrived_shop", "picked_up")
     val hasPickup get() = shopLat.isFinite() && shopLng.isFinite()
+    val deliveryLat get() = dropLat ?: Double.NaN
+    val deliveryLng get() = dropLng ?: Double.NaN
     val hasDrop get() = deliveryLat.isFinite() && deliveryLng.isFinite()
 }
 

@@ -84,7 +84,6 @@ fun AdminCatalogScreen(
         existingLogoUrl: String?, existingCoverUrl: String?, onSaved: () -> Unit
     ) -> Unit,
     onToggleShopOpen: (ShopDto) -> Unit,
-    onToggleShopActive: (ShopDto) -> Unit,
     onSaveProduct: (
         productId: String?, shopId: String, name: String, category: String, description: String,
         packInfo: String, priceInr: Int, isVeg: Boolean, isAvailable: Boolean, isActive: Boolean,
@@ -191,17 +190,9 @@ fun AdminCatalogScreen(
                                         background = if (shop.isActive) CoreColors.GreenSoft else CoreColors.RedSoft,
                                         foreground = if (shop.isActive) CoreColors.Green else CoreColors.Red
                                     )
-                                    CoreStatusBadge(
-                                        text = if (shop.isActive) "ACTIVE" else "DEACTIVATED",
-                                        background = MaterialTheme.colorScheme.surfaceVariant,
-                                        foreground = MaterialTheme.colorScheme.onSurfaceVariant
-                                    )
                                     Spacer(modifier = Modifier.weight(1f))
                                     TextButton(onClick = { onToggleShopOpen(shop) }) {
                                         Text(if (shop.isActive) "Close" else "Open", color = CoreColors.Red)
-                                    }
-                                    TextButton(onClick = { onToggleShopActive(shop) }) {
-                                        Text(if (shop.isActive) "Deactivate" else "Activate")
                                     }
                                 }
                             }

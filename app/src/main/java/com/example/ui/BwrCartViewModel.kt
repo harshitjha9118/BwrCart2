@@ -56,6 +56,10 @@ class BwrCartViewModel(
     private val locationHelper: RealLocationHelper
 ) : ViewModel() {
 
+    private val _notificationOrders = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val notificationOrders = _notificationOrders.asSharedFlow()
+    fun openNotification(id: String) { _notificationOrders.tryEmit(id) }
+
     val promoBanners: List<PromoBanner> = repository.getPromoBanners()
     val isSupabaseConfigured: Boolean = repository.isSupabaseConfigured
 
@@ -126,7 +130,10 @@ class BwrCartViewModel(
 
     init {
         viewModelScope.launch {
-            repository.orderChanges.collect { refreshOrders() }
+            repository.orderChanges.collect {
+                refreshOrders()
+                trackingId?.let { pollTrackedOrderOnce(it) }
+            }
         }
         refreshCatalog(initial = true)
         refreshOrders()
@@ -180,11 +187,20 @@ class BwrCartViewModel(
     private val _deliveryCode = MutableStateFlow<String?>(null)
     val deliveryCode = _deliveryCode.asStateFlow()
 
+    fun stopTracking(orderId: String) {
+        if (trackingId != orderId) return
+        trackingJob?.cancel()
+        trackingId = null
+        _trackedRider.value = null
+        _deliveryCode.value = null
+    }
+
     fun pollTrackedOrderOnce(orderId: String) {
         if (trackingId != orderId) {
             trackingJob?.cancel()
             _deliveryCode.value = null
             _trackedRider.value = null
+            _trackedOrder.value = null
             trackingId = orderId
         } else if (trackingJob?.isActive == true) return
         trackingJob = viewModelScope.launch {
@@ -198,7 +214,10 @@ class BwrCartViewModel(
                         _orders.value = updatedList
                     }
                 }
-                is ApiResult.Error -> Unit
+                is ApiResult.Error -> {
+                    _trackedRider.value = null
+                    return@launch
+                }
             }
             if (_trackedOrder.value?.status != com.example.data.model.OrderStatus.PICKED_UP) {
                 _trackedRider.value = null
@@ -236,7 +255,10 @@ class BwrCartViewModel(
     }
 
     fun updateSearchQuery(query: String) {
-        _homeState.update { it.copy(searchQuery = query) }
+        _homeState.update {
+            if (query.isBlank()) it.copy(searchQuery = "")
+            else it.copy(searchQuery = query, selectedCategoryId = null, selectedFilter = QuickFilter.ALL)
+        }
     }
 
     fun getStoreById(storeId: String): Store? = _stores.value.firstOrNull { it.id == storeId }
@@ -309,8 +331,11 @@ class BwrCartViewModel(
         }
     }
 
+    private var savingAddress: Job? = null
+
     fun saveAddress(address: SavedAddress, onSaved: () -> Unit = {}) {
-        viewModelScope.launch {
+        if (savingAddress?.isActive == true) return
+        savingAddress = viewModelScope.launch {
             val serverCheck = repository.verifyDeliveryBoundaryServer(address.latitude, address.longitude)
             val verifiedWithin = when (serverCheck) {
                 is ApiResult.Success -> serverCheck.data

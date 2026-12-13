@@ -3,7 +3,7 @@ on:
   pull_request:
     branches: [main, master]
   push:
-    branches: [main, master, 'codex/**']
+    branches: [main, master]
   workflow_dispatch:
 
 permissions:
@@ -27,6 +27,11 @@ jobs:
           path: reference
           persist-credentials: false
           sparse-checkout: database
+      - uses: denoland/setup-deno@v2
+        with:
+          deno-version: v2.x
+      - name: Check rider administration and push functions
+        run: deno check --no-lock supabase/functions/*/index.ts
       - name: Exercise order flow in isolated PostgreSQL
         run: |
           npm ci --prefix ci --ignore-scripts
