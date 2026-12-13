@@ -87,7 +87,18 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+      - name: Build emulator tests
+        if: github.ref != 'refs/heads/main'
+        run: ./gradlew :app:assembleDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        if: github.ref != 'refs/heads/main'
+        with:
+          name: Instrumentation
+          path: app/build/outputs/apk/androidTest/debug/*.apk
+          if-no-files-found: error
+
   device:
+    if: github.ref != 'refs/heads/main'
     needs: android
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -100,6 +111,10 @@ jobs:
           pattern: BwrCart-*
           path: dist-apks
           merge-multiple: true
+      - uses: actions/download-artifact@v4
+        with:
+          name: Instrumentation
+          path: dist-apks
       - name: Enable hardware acceleration for the disposable emulator
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -111,7 +126,7 @@ jobs:
           arch: x86_64
           target: google_apis
           disable-animations: true
-          script: python3 ci/device.py
+          script: ci/device.sh
       - uses: actions/upload-artifact@v4
         if: always()
         with:

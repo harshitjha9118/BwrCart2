@@ -6,7 +6,7 @@ import `in`.bwrcart.core.config.BackendConfig
 import `in`.bwrcart.core.model.ApiResult
 import `in`.bwrcart.core.model.AuthSession
 import `in`.bwrcart.core.model.UserRole
-import `in`.bwrcart.core.security.SecureSessionStorage
+import `in`.bwrcart.core.security.SessionStore
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -31,7 +31,8 @@ import java.util.concurrent.TimeUnit
  */
 class SupabaseGateway(
     val config: BackendConfig,
-    val sessionStorage: SecureSessionStorage
+    val sessionStorage: SessionStore,
+    http: OkHttpClient = OkHttpClient()
 ) {
     private val refreshMutex = Mutex()
 
@@ -40,7 +41,7 @@ class SupabaseGateway(
         .build()
 
     val api: SupabaseEcosystemApi? = if (config.cleanBaseUrl.startsWith("https://")) {
-        val okHttp = OkHttpClient.Builder()
+        val okHttp = http.newBuilder()
             .connectTimeout(15, TimeUnit.SECONDS)
             .readTimeout(20, TimeUnit.SECONDS)
             .writeTimeout(20, TimeUnit.SECONDS)
@@ -48,7 +49,7 @@ class SupabaseGateway(
         Retrofit.Builder()
             .baseUrl("${config.cleanBaseUrl}/")
             .client(okHttp)
-            .addConverterFactory(MoshiConverterFactory.create(moshi))
+            .addConverterFactory(MoshiConverterFactory.create(moshi).withNullSerialization())
             .build()
             .create(SupabaseEcosystemApi::class.java)
     } else {
@@ -106,7 +107,7 @@ class SupabaseGateway(
                 idFilter = "eq.$userId"
             )
             val profile = profileResp.body()?.firstOrNull()
-            if (!profileResp.isSuccessful || profile == null) {
+            if (!profileResp.isSuccessful || profile == null || profile.id != userId) {
                 return@runCatching ApiResult.Error(
                     "Unable to verify account role from server. Contact support.",
                     isAuthError = true
@@ -257,7 +258,7 @@ class SupabaseGateway(
             when (result) {
                 is ApiResult.Success -> {
                     val profile = result.data.firstOrNull()
-                    if (profile == null || UserRole.fromDb(profile.role) != requiredRole || !profile.isActive) {
+                    if (profile == null || profile.id != current.userId || UserRole.fromDb(profile.role) != requiredRole || !profile.isActive) {
                         signOutAndCleanup()
                         ApiResult.Error(
                             "Your session is no longer authorized or your account was deactivated.",
@@ -436,7 +437,12 @@ class SupabaseGateway(
             )
         }.getOrNull() ?: return null
         if (!resp.isSuccessful) {
-            if (resp.code() in setOf(400, 401)) sessionStorage.clearSession()
+            val reason = resp.errorBody()?.string().orEmpty()
+            if (resp.code() in setOf(400, 401) && listOf("refresh_token_not_found", "refresh_token_already_used",
+                    "session_not_found", "session_expired", "user_banned", "invalid_grant", "Invalid Refresh Token")
+                    .any { reason.contains(it, ignoreCase = true) }) {
+                sessionStorage.clearSession()
+            }
             return null
         }
         val body = resp.body() ?: return null

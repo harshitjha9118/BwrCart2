@@ -1,97 +1,160 @@
-// Supabase Edge Function: manage-rider
-// Deploy via: supabase functions deploy manage-rider
-// Uses SUPABASE_SERVICE_ROLE_KEY strictly on the server — NEVER inside Android APKs.
+// Only the Edge runtime has access to the admin client.
+import { createClient } from "npm:@supabase/supabase-js@2";
 
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-
-const corsHeaders = {
+const headers = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Headers":
+    "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
+const reply = (body: object, status = 200) =>
+  Response.json(body, { headers, status });
 
 Deno.serve(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
-  }
+  if (req.method === "OPTIONS") return new Response(null, { headers });
+  if (req.method !== "POST") return reply({ error: "POST required" }, 405);
+  const token = req.headers.get("Authorization")?.match(/^Bearer (.+)$/i)?.[1];
+  if (!token) return reply({ error: "Sign in required" }, 401);
 
   try {
-    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
-    const anonKey = Deno.env.get("SUPABASE_ANON_KEY")!;
-    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-    const authHeader = req.headers.get("Authorization") ?? "";
-
-    // Verify caller is an active Admin
-    const callerClient = createClient(supabaseUrl, anonKey, {
-      global: { headers: { Authorization: authHeader } },
-    });
-    const { data: authData, error: authError } = await callerClient.auth.getUser();
-    if (authError || !authData?.user) {
-      return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: corsHeaders });
-    }
-
-    const adminClient = createClient(supabaseUrl, serviceKey);
-    const { data: callerProfile } = await adminClient
-      .from("profiles")
-      .select("role, is_active")
-      .eq("id", authData.user.id)
-      .single();
-
-    if (!callerProfile || callerProfile.role !== "admin" || !callerProfile.is_active) {
-      return new Response(JSON.stringify({ error: "Admin authorization required" }), { status: 403, headers: corsHeaders });
+    const db = createClient(
+      Deno.env.get("SUPABASE_URL")!,
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+      {
+        auth: { persistSession: false, autoRefreshToken: false },
+      },
+    );
+    const { data: { user }, error } = await db.auth.getUser(token);
+    if (error || !user) return reply({ error: "Invalid session" }, 401);
+    // Existing projects use name. Use the actual profile shape for optional fields.
+    const { data: admin } = await db.from("profiles").select("*").eq(
+      "id",
+      user.id,
+    ).single();
+    if (admin?.role !== "admin" || admin.is_active === false) {
+      return reply({ error: "Admin required" }, 403);
     }
 
     const body = await req.json();
-    const action = String(body.action ?? "");
+    const action = body.action;
+    const name = String(body.name ?? body.full_name ?? "").trim();
+    const phone = String(body.phone ?? "");
+    if (
+      ["create", "update"].includes(action) &&
+      (!name || name.length > 100 || !/^\d{10}$/.test(phone))
+    ) {
+      return reply({ error: "Enter a name and a ten-digit phone number" }, 400);
+    }
+    const details: Record<string, unknown> = { phone };
+    if ("name" in admin) details.name = name;
+    if ("full_name" in admin) details.full_name = name;
+    if ("vehicle_info" in admin && body.vehicle_info != null) {
+      details.vehicle_info = String(body.vehicle_info).trim();
+    }
 
     if (action === "create") {
-      const { email, password, full_name, phone, vehicle_info } = body;
-      const { data: created, error: createErr } = await adminClient.auth.admin.createUser({
+      const email = String(body.email ?? "").trim().toLowerCase();
+      if (
+        !email.includes("@") || typeof body.password !== "string" ||
+        body.password.length < 8
+      ) {
+        return reply({
+          error: "Email and password of at least 8 characters required",
+        }, 400);
+      }
+      const created = await db.auth.admin.createUser({
         email,
-        password,
+        password: body.password,
         email_confirm: true,
-        user_metadata: { full_name, phone, role: "rider" },
+        user_metadata: { name, full_name: name, phone },
       });
-      if (createErr || !created.user) {
-        return new Response(JSON.stringify({ error: createErr?.message ?? "Failed to create rider" }), { status: 400, headers: corsHeaders });
+      if (created.error || !created.data.user) {
+        return reply({
+          error: created.error?.message ?? "Account creation failed",
+        }, 400);
       }
-      await adminClient.from("profiles").upsert({
-        id: created.user.id,
+      const id = created.data.user.id;
+      if ("email" in admin) details.email = email;
+      const saved = await db.from("profiles").upsert({
+        ...details,
+        id,
         role: "rider",
-        full_name,
-        email,
-        phone,
-        vehicle_info: vehicle_info ?? "",
-        is_active: true,
-      });
-      return new Response(JSON.stringify({ ok: true, rider_id: created.user.id }), { status: 200, headers: corsHeaders });
-    }
-
-    if (action === "update") {
-      const { rider_id, full_name, phone, vehicle_info, is_active } = body;
-      await adminClient.from("profiles").update({
-        full_name,
-        phone,
-        vehicle_info,
-        is_active,
-        updated_at: new Date().toISOString(),
-      }).eq("id", rider_id).eq("role", "rider");
-      if (is_active === false) {
-        await adminClient.from("rider_live").update({ is_online: false }).eq("rider_id", rider_id);
+      })
+        .select("id,role").single();
+      if (saved.error || saved.data?.role !== "rider") {
+        // Only roll back the Auth user returned by this specific create operation.
+        const rollback = await db.auth.admin.deleteUser(id);
+        return reply({
+          error: rollback.error
+            ? "Incomplete rider setup. Review the new account in Auth."
+            : "Rider profile was rejected. Check the profiles schema.",
+        }, 409);
       }
-      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: corsHeaders });
+      return reply({ ok: true, id, rider_id: id });
     }
 
-    if (action === "deactivate" || action === "remove_access") {
-      const { rider_id } = body;
-      // Preserve previous delivery history: revoke active access instead of deleting order records
-      await adminClient.from("profiles").update({ is_active: false, updated_at: new Date().toISOString() }).eq("id", rider_id).eq("role", "rider");
-      await adminClient.from("rider_live").update({ is_online: false }).eq("rider_id", rider_id);
-      await adminClient.from("push_tokens").delete().eq("user_id", rider_id);
-      return new Response(JSON.stringify({ ok: true }), { status: 200, headers: corsHeaders });
+    const id = body.rider_id ?? body.id;
+    if (typeof id !== "string" || !id) {
+      return reply({ error: "Rider ID required" }, 400);
     }
-
-    return new Response(JSON.stringify({ error: "Unsupported action" }), { status: 400, headers: corsHeaders });
-  } catch (err) {
-    return new Response(JSON.stringify({ error: String(err) }), { status: 500, headers: corsHeaders });
+    const target = await db.from("profiles").select("*").eq("id", id).eq(
+      "role",
+      "rider",
+    ).single();
+    if (target.error || !target.data) {
+      return reply({ error: "Rider not found" }, 404);
+    }
+    if (action === "update") {
+      await db.from("profiles").update(details).eq("id", id).eq("role", "rider")
+        .select("id").single().throwOnError();
+    } else if (
+      ["set_active", "deactivate", "remove_access", "delete"].includes(action)
+    ) {
+      if (action === "set_active" && typeof body.is_active !== "boolean") {
+        return reply({ error: "Choose active or inactive" }, 400);
+      }
+      const active = action === "set_active" && body.is_active;
+      if (!("is_active" in target.data) && action === "set_active") {
+        return reply({
+          error:
+            "Enable the optional rider status column before changing access.",
+        }, 409);
+      }
+      if (!active) {
+        const busy = await db.from("orders").select("id").eq("rider_id", id)
+          .in("status", ["assigned", "arrived_shop", "picked_up"]).limit(1)
+          .throwOnError();
+        if (busy.data.length) {
+          return reply(
+            { error: "Finish or reassign active deliveries first" },
+            409,
+          );
+        }
+      }
+      const auth = await db.auth.admin.updateUserById(id, {
+        ban_duration: active ? "none" : "876000h",
+      });
+      if (auth.error) {
+        return reply({ error: "Rider access update failed" }, 409);
+      }
+      const patch = "is_active" in target.data
+        ? { is_active: active }
+        : { role: "customer" };
+      await db.from("profiles").update(patch).eq("id", id).eq("role", "rider")
+        .select("id").single().throwOnError();
+      if (!active) {
+        await db.from("rider_live").update({
+          online: false,
+          lat: null,
+          lng: null,
+        }).eq("rider_id", id).throwOnError();
+        await db.from("push_tokens").delete().eq("user_id", id).throwOnError();
+      }
+    } else return reply({ error: "Unsupported rider action" }, 400);
+    return reply({ ok: true, rider_id: id });
+  } catch {
+    return reply({
+      error: "Rider operation could not be completed. Refresh before retrying.",
+    }, 500);
   }
 });
