@@ -77,7 +77,7 @@ class AdminMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
-        val orderId = message.data["order_id"] ?: "admin_${System.currentTimeMillis()}"
+        val orderId = message.data["order_id"] ?: Regex("#([0-9]+)").find(message.notification?.body.orEmpty())?.groupValues?.get(1) ?: return
         val title = message.notification?.title ?: message.data["title"] ?: "New BwrCart Order"
         val body = message.notification?.body ?: message.data["body"] ?: "Tap to view live order dispatch in Barua Sagar."
         AdminNotificationHelper.showAdminAlert(applicationContext, orderId, title, body)

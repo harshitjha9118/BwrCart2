@@ -34,6 +34,7 @@ import `in`.bwrcart.core.network.PlaceLocalOrderItemParam
 import `in`.bwrcart.core.network.PlaceLocalOrderRpcRequest
 import `in`.bwrcart.core.network.ReviewOrderRpcRequest
 import `in`.bwrcart.core.network.SupabaseGateway
+import `in`.bwrcart.core.network.orderChanges
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -53,6 +54,7 @@ class BwrCartRepository(
     private val sessionPreferences: SessionPreferences,
     private val gateway: SupabaseGateway
 ) {
+    val orderChanges = gateway.orderChanges()
     private val orderSubmitMutex = Mutex()
     @Volatile private var pickupByProduct = emptyMap<String, Store>()
 

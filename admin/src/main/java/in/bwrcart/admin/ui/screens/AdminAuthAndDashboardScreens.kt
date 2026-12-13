@@ -112,7 +112,7 @@ fun AdminSplashScreen(onCheckComplete: () -> Unit) {
             modifier = Modifier.scale(scale.value).alpha(alpha.value).padding(24.dp)
         ) {
             Image(
-                painter = painterResource(id = R.drawable.img_admin_icon),
+                painter = painterResource(id = `in`.bwrcart.core.R.drawable.bwrcart_brand),
                 contentDescription = "BwrCart Admin",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.size(92.dp).clip(RoundedCornerShape(24.dp))
@@ -149,7 +149,7 @@ fun AdminLoginScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Image(
-                painter = painterResource(id = R.drawable.img_admin_icon),
+                painter = painterResource(id = `in`.bwrcart.core.R.drawable.bwrcart_brand),
                 contentDescription = "BwrCart Admin",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.size(56.dp).clip(RoundedCornerShape(16.dp))

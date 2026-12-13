@@ -125,6 +125,9 @@ class BwrCartViewModel(
     val snackbarMessages = _snackbarMessages.asSharedFlow()
 
     init {
+        viewModelScope.launch {
+            repository.orderChanges.collect { refreshOrders() }
+        }
         refreshCatalog(initial = true)
         refreshOrders()
         viewModelScope.launch {

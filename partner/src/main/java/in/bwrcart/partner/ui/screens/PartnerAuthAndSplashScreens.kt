@@ -90,7 +90,7 @@ fun PartnerSplashScreen(onCheckComplete: () -> Unit) {
                 .padding(24.dp)
         ) {
             Image(
-                painter = painterResource(id = R.drawable.img_partner_icon),
+                painter = painterResource(id = `in`.bwrcart.core.R.drawable.bwrcart_brand),
                 contentDescription = "BwrCart Partner Logo",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -137,7 +137,7 @@ fun PartnerLoginScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Image(
-                painter = painterResource(id = R.drawable.img_partner_icon),
+                painter = painterResource(id = `in`.bwrcart.core.R.drawable.bwrcart_brand),
                 contentDescription = "BwrCart Partner",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier

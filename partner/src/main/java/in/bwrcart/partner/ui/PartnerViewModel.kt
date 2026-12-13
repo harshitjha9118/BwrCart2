@@ -121,6 +121,7 @@ class PartnerViewModel(
     private var countdownJob: Job? = null
     private var onlineTimerJob: Job? = null
     private var pollingJob: Job? = null
+    private var realtimeJob: Job? = null
 
     fun verifySessionOnLaunch(onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
@@ -375,6 +376,7 @@ class PartnerViewModel(
     fun signOut(onSignedOut: () -> Unit) {
         viewModelScope.launch {
             stopAllActiveServices()
+            realtimeJob?.cancel()
             repository.signOutRider()
             _uiState.value = PartnerUiState()
             emitMessage("Signed out securely")
@@ -384,6 +386,8 @@ class PartnerViewModel(
 
     private fun startRealtimePollingLoop(riderId: String) {
         pollingJob?.cancel()
+        realtimeJob?.cancel()
+        realtimeJob = viewModelScope.launch { repository.orderChanges.collect { syncNow() } }
         pollingJob = viewModelScope.launch {
             syncNow()
             while (true) {

@@ -173,7 +173,7 @@ private fun PickupStageScreen(
                     Text("Order #${order.id.take(10)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 CoreStatusBadge(
-                    text = if (hasArrived) "ARRIVED" else "HEAD TO SHOP",
+                    text = "HEAD TO SHOP",
                     background = CoreColors.RedSoft,
                     foreground = CoreColors.Red
                 )

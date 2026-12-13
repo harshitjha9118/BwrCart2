@@ -98,6 +98,7 @@ fun AdminApp(viewModel: AdminViewModel) {
 
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
+    `in`.bwrcart.core.ui.RequestOrderNotifications(currentRoute == AdminRoutes.DASHBOARD)
     val showBottomBar = currentRoute in setOf(
         AdminRoutes.DASHBOARD, AdminRoutes.ORDERS, AdminRoutes.CATALOG, AdminRoutes.RIDERS, AdminRoutes.MORE
     )

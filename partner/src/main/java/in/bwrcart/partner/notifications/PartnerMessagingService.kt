@@ -105,7 +105,7 @@ class PartnerMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
-        val orderId = message.data["order_id"] ?: "dispatch_${System.currentTimeMillis()}"
+        val orderId = message.data["order_id"] ?: Regex("#([0-9]+)").find(message.notification?.body.orEmpty())?.groupValues?.get(1) ?: return
         val title = message.notification?.title
             ?: message.data["title"]
             ?: "New BwrCart Delivery Request"

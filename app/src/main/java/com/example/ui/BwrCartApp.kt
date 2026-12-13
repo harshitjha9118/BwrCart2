@@ -137,6 +137,7 @@ fun BwrCartApp(
     val authLoading by viewModel.authLoading.collectAsStateWithLifecycle()
     val detectingGps by viewModel.detectingGps.collectAsStateWithLifecycle()
 
+    `in`.bwrcart.core.ui.RequestOrderNotifications(userSession.isLoggedIn)
     val totalCartItems = remember(cartItems) { cartItems.sumOf { it.quantity } }
     val cartSubtotal = remember(cartItems) { cartItems.sumOf { it.lineTotalInr } }
 
@@ -380,7 +381,7 @@ fun BwrCartApp(
                         onAddMoreFromStore = { storeId -> navController.navigate(Routes.storeDetail(storeId)) },
                         onBrowseExplore = { navigateToTab(Routes.EXPLORE) },
                         onProceedToCheckout = {
-                            navController.navigate(Routes.CHECKOUT)
+                            navController.navigate(Routes.CHECKOUT) { launchSingleTop = true }
                         },
                         bottomContentPadding = innerPadding.calculateBottomPadding()
                     )

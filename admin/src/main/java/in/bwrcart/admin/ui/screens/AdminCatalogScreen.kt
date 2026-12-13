@@ -402,7 +402,7 @@ fun AdminCatalogScreen(
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Product Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = priceText, onValueChange = { priceText = it.filter(Char::isDigit) }, label = { Text("Price (INR) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Menu Section / Category") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = packInfo, onValueChange = { packInfo = it }, label = { Text("Pack Size (e.g. 500g, 1 plate)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Description and pack size") }, modifier = Modifier.fillMaxWidth())
 
                 OutlinedButton(
                     onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },

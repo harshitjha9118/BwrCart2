@@ -12,6 +12,7 @@ import `in`.bwrcart.core.network.AdvanceOrderRpcRequest
 import `in`.bwrcart.core.network.ReportRiderRpcRequest
 import `in`.bwrcart.core.network.RespondDeliveryRpcRequest
 import `in`.bwrcart.core.network.SupabaseGateway
+import `in`.bwrcart.core.network.orderChanges
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -27,6 +28,7 @@ data class PartnerSyncSnapshot(
 )
 
 class PartnerRepository(private val gateway: SupabaseGateway) {
+    val orderChanges = gateway.orderChanges()
 
     val sessionFlow: Flow<AuthSession> = gateway.sessionStorage.sessionFlow
     val darkModeFlow: Flow<Boolean> = gateway.sessionStorage.darkModeFlow

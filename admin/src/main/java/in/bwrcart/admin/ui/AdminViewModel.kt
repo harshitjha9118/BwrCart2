@@ -179,6 +179,7 @@ class AdminViewModel(
     val messages = _messages.asSharedFlow()
 
     private var pollingJob: Job? = null
+    private var realtimeJob: Job? = null
     private var syncJob: Job? = null
     private var knownOrderIds: Set<String> = emptySet()
 
@@ -270,6 +271,8 @@ class AdminViewModel(
 
     private fun startPolling() {
         pollingJob?.cancel()
+        realtimeJob?.cancel()
+        realtimeJob = viewModelScope.launch { repository.orderChanges.collect { syncNow() } }
         pollingJob = viewModelScope.launch {
             syncNow(initial = true)
             while (true) {
@@ -669,6 +672,8 @@ class AdminViewModel(
     fun signOut(onSignedOut: () -> Unit) {
         viewModelScope.launch {
             pollingJob?.cancel()
+            realtimeJob?.cancel()
+            syncJob?.cancel()
             repository.signOutAdmin()
             knownOrderIds = emptySet()
             _uiState.value = AdminUiState()

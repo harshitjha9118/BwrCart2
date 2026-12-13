@@ -17,6 +17,7 @@ import `in`.bwrcart.core.network.ManageRiderEdgeRequest
 import `in`.bwrcart.core.network.SaveBoundaryRpcRequest
 import `in`.bwrcart.core.network.SettlementRpcRequest
 import `in`.bwrcart.core.network.SupabaseGateway
+import `in`.bwrcart.core.network.orderChanges
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -36,6 +37,7 @@ data class AdminDashboardSnapshot(
 )
 
 class AdminRepository(private val gateway: SupabaseGateway) {
+    val orderChanges = gateway.orderChanges()
 
     val sessionFlow: Flow<AuthSession> = gateway.sessionStorage.sessionFlow
     val isConfigured: Boolean get() = gateway.config.isConfigured
@@ -61,15 +63,15 @@ class AdminRepository(private val gateway: SupabaseGateway) {
             is ApiResult.Error -> return@coroutineScope ordersRes
         }
 
-        val shopsTask = async {  }
-        val productsTask = async {  }
-        val profilesTask = async {  }
-        val liveTask = async {  }
-        val settlementsTask = async {  }
-        val codTask = async {  }
-        val reviewsTask = async {  }
-        val settingsTask = async {  }
-        val boundaryTask = async {  }
+        val shopsTask = async { gateway.authorizedCall { service.getShops(gateway.config.supabaseAnonKey, it) } }
+        val productsTask = async { gateway.authorizedCall { service.getProducts(gateway.config.supabaseAnonKey, it) } }
+        val profilesTask = async { gateway.authorizedCall { service.getProfiles(gateway.config.supabaseAnonKey, it) } }
+        val liveTask = async { gateway.authorizedCall { service.getRiderLive(gateway.config.supabaseAnonKey, it) } }
+        val settlementsTask = async { gateway.authorizedCall { service.getRiderSettlements(gateway.config.supabaseAnonKey, it) } }
+        val codTask = async { gateway.authorizedCall { service.getCodDeposits(gateway.config.supabaseAnonKey, it) } }
+        val reviewsTask = async { gateway.authorizedCall { service.getOrderReviews(gateway.config.supabaseAnonKey, it) } }
+        val settingsTask = async { gateway.authorizedCall { service.getSettings(gateway.config.supabaseAnonKey, it) } }
+        val boundaryTask = async { gateway.authorizedCall { service.getDeliveryBoundary(gateway.config.supabaseAnonKey, it) } }
 
         val shopsRes = shopsTask.await()
         val productsRes = productsTask.await()

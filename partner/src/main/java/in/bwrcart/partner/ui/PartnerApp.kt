@@ -86,6 +86,14 @@ fun PartnerApp(viewModel: PartnerViewModel) {
 
     val backStack by navController.currentBackStackEntryAsState()
     val currentRoute = backStack?.destination?.route
+    LaunchedEffect(uiState.incomingOfferPopup?.id, currentRoute) {
+        if (uiState.incomingOfferPopup != null && currentRoute in partnerTabs.map { it.route } && currentRoute != PartnerRoutes.HOME) {
+            navController.navigate(PartnerRoutes.HOME) {
+                popUpTo(PartnerRoutes.HOME)
+                launchSingleTop = true
+            }
+        }
+    }
     val showBottomBar = currentRoute in setOf(
         PartnerRoutes.HOME, PartnerRoutes.EARNINGS, PartnerRoutes.ORDERS, PartnerRoutes.PROFILE
     )
