@@ -399,10 +399,19 @@ class SupabaseGateway(
         return runCatching {
             var resp = block("Bearer ${session.accessToken}")
             if (resp.code() == 401 && session.refreshToken.isNotBlank()) {
+                resp.errorBody()?.close()
                 val newToken = refreshAccessTokenLocked(session)
-                if (!newToken.isNullOrBlank()) {
-                    resp = block("Bearer $newToken")
+                if (newToken.isNullOrBlank()) {
+                    // The original 401 only tells us the access token expired. An outage
+                    // during refresh should offer retry as long as the session survives.
+                    val latest = sessionStorage.currentSession()
+                    return@runCatching if (latest.userId == session.userId && latest.isAuthenticated) {
+                        ApiResult.Error("Couldn’t refresh your session. Check your connection and retry.")
+                    } else {
+                        ApiResult.Error("Please sign in again.", code = 401, isAuthError = true)
+                    }
                 }
+                resp = block("Bearer $newToken")
             }
             if (resp.isSuccessful) {
                 val body = resp.body()
@@ -430,12 +439,10 @@ class SupabaseGateway(
             return latest.accessToken
         }
         val service = api ?: return null
-        val resp = runCatching {
-            service.refreshSession(
-                apiKey = config.supabaseAnonKey,
-                body = AuthRefreshRequest(latest.refreshToken)
-            )
-        }.getOrNull() ?: return null
+        val resp = service.refreshSession(
+            apiKey = config.supabaseAnonKey,
+            body = AuthRefreshRequest(latest.refreshToken)
+        )
         if (!resp.isSuccessful) {
             val reason = resp.errorBody()?.string().orEmpty()
             if (resp.code() in setOf(400, 401) && listOf("refresh_token_not_found", "refresh_token_already_used",

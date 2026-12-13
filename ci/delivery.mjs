@@ -30,8 +30,22 @@ await db.exec(`
   insert into products values (2,1,'Test product',80,true);
   insert into settings values (1,25,20);
 `)
-for (const file of ['upgrade','location','rider-live','dispatch','direct-dispatch','customer-features','wallet','cod-settlement']) await install(file)
-await db.exec(`insert into delivery_boundary values (1, '[[78,25],[79,25],[79,26],[78,26]]')`)
+for (const file of ['upgrade','location','rider-live','dispatch','direct-dispatch','customer-features','wallet','cod-settlement','push','push-logout','boundary-admin']) await install(file)
+const setBoundary = "select save_delivery_boundary('[[78,25],[79,25],[79,26],[78,26]]')"
+await as(1)
+await assert.rejects(sql(setBoundary), /Admin required/)
+await as(4)
+await sql(setBoundary)
+const token = "isolated-test-registration-token"
+await as(2)
+await sql(`select register_push_token('${token}')`)
+await as(3)
+await sql(`select unregister_push_token('${token}')`)
+assert.equal((await sql('select user_id from push_tokens'))[0].user_id, uid(2))
+await sql(`select register_push_token('${token}')`)
+assert.equal((await sql('select user_id from push_tokens'))[0].user_id, uid(3))
+await sql(`select unregister_push_token('${token}')`)
+assert.equal((await sql('select user_id from push_tokens')).length, 0)
 const place = `select place_local_order(p_name=>'Test',p_phone=>'1234567890',p_address=>'Test street, PIN 284201',
     p_lat=>25.37,p_lng=>78.73,p_items=>'[{"id":"2","qty":2}]') as id`
 const offers = () => sql('select * from available_delivery_offers()')

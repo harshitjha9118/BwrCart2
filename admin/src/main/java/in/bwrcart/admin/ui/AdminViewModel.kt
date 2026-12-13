@@ -326,12 +326,20 @@ class AdminViewModel(
             if (logoBytes != null) {
                 val up = repository.uploadImage("product-images", "shops/logo_${UUID.randomUUID()}.jpg", logoBytes, "image/jpeg")
                 if (up is ApiResult.Success) finalLogo = up.data
-                else if (up is ApiResult.Error) emitMessage("Logo upload failed: ${up.message}")
+                else if (up is ApiResult.Error) {
+                    _uiState.update { it.copy(isBusyAction = false) }
+                    emitMessage("Logo upload failed: ${up.message}")
+                    return@launch
+                }
             }
             if (coverBytes != null) {
                 val up = repository.uploadImage("product-images", "shops/cover_${UUID.randomUUID()}.jpg", coverBytes, "image/jpeg")
                 if (up is ApiResult.Success) finalCover = up.data
-                else if (up is ApiResult.Error) emitMessage("Cover upload failed: ${up.message}")
+                else if (up is ApiResult.Error) {
+                    _uiState.update { it.copy(isBusyAction = false) }
+                    emitMessage("Cover upload failed: ${up.message}")
+                    return@launch
+                }
             }
             val payload = mapOf(
                 "name" to name.trim(),
@@ -387,7 +395,11 @@ class AdminViewModel(
             if (imageBytes != null) {
                 val up = repository.uploadImage("product-images", "products/prod_${UUID.randomUUID()}.jpg", imageBytes, "image/jpeg")
                 if (up is ApiResult.Success) finalImage = up.data
-                else if (up is ApiResult.Error) emitMessage("Photo upload failed: ${up.message}")
+                else if (up is ApiResult.Error) {
+                    _uiState.update { it.copy(isBusyAction = false) }
+                    emitMessage("Photo upload failed: ${up.message}")
+                    return@launch
+                }
             }
             val payload = mapOf(
                 "shop_id" to shopId,

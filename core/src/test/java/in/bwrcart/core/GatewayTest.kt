@@ -97,8 +97,20 @@ class GatewayTest {
     @Test fun temporaryRefreshFailureKeepsSession() = runBlocking {
         store.saveSession(AuthSession("u1", UserRole.ADMIN, accessToken = "old", refreshToken = "original"))
         val gateway = gateway { if (it.url.encodedPath.endsWith("/token")) 503 to "{}" else 401 to "{}" }
-        assertTrue(gateway.verifyActiveSessionForRole(UserRole.ADMIN) is ApiResult.Error)
+        val result = gateway.verifyActiveSessionForRole(UserRole.ADMIN) as ApiResult.Error
+        assertFalse(result.isAuthError)
         assertEquals("original", store.currentSession().refreshToken)
+    }
+
+    @Test fun revokedRefreshTokenRequiresSignIn() = runBlocking {
+        store.saveSession(AuthSession("u1", UserRole.RIDER, accessToken = "old", refreshToken = "revoked"))
+        val gateway = gateway {
+            if (it.url.encodedPath.endsWith("/token")) 400 to """{"error_code":"refresh_token_not_found"}"""
+            else 401 to "{}"
+        }
+        val result = gateway.verifyActiveSessionForRole(UserRole.RIDER) as ApiResult.Error
+        assertTrue(result.isAuthError)
+        assertFalse(store.currentSession().isAuthenticated)
     }
 
     @Test fun offlineSendsExplicitNullCoordinatesAndAcceptsNoContent() = runBlocking {
