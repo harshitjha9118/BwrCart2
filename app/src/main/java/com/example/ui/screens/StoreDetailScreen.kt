@@ -95,6 +95,7 @@ fun StoreDetailScreen(
     onUpdateCartQty: (String, Int) -> Unit,
     onViewCart: () -> Unit
 ) {
+    var cheapest by remember { mutableStateOf(false) }
     var menuSearch by remember { mutableStateOf("") }
     var vegOnly by remember { mutableStateOf(false) }
     var selectedProductForSheet by remember { mutableStateOf<Product?>(null) }
@@ -104,7 +105,7 @@ fun StoreDetailScreen(
     val totalCartItems = remember(cartItems) { cartItems.sumOf { it.quantity } }
     val cartSubtotal = remember(cartItems) { cartItems.sumOf { it.lineTotalInr } }
 
-    val groupedMenu = remember(products, menuSearch, vegOnly) {
+    val groupedMenu = remember(products, menuSearch, vegOnly, cheapest) {
         val q = menuSearch.trim().lowercase()
         products
             .filter { p ->
@@ -115,6 +116,7 @@ fun StoreDetailScreen(
                     p.menuSection.lowercase().contains(q)
                 vegOk && queryOk
             }
+            .sortedBy { if (cheapest) it.priceInr else 0 }
             .groupBy { it.menuSection }
     }
 
@@ -192,6 +194,11 @@ fun StoreDetailScreen(
             item(key = "store_info_and_search") {
                 Surface(color = BwrWhite, shadowElevation = 1.dp, modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+                            Text("Menu  ·  ${products.size} items", fontWeight = FontWeight.Bold, color = BwrBlack,
+                                style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+                            FilterChip(cheapest, { cheapest = !cheapest }, { Text("Lowest price") })
+                        }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = BwrRed, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(4.dp))

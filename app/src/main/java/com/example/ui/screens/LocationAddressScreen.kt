@@ -67,6 +67,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.lazy.rememberLazyListState
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -111,40 +115,59 @@ fun LocationAddressScreen(
     val fieldColors = OutlinedTextFieldDefaults.colors(focusedTextColor = BwrBlack, unfocusedTextColor = BwrBlack, cursorColor = BwrRed, focusedBorderColor = BwrRed)
     val active = savedAddresses.firstOrNull { it.id == activeAddressId } ?: savedAddresses.firstOrNull()
 
-    var editingId by remember { mutableStateOf<String?>(null) }
-    var pinLat by remember { mutableDoubleStateOf(active?.latitude ?: BaruaSagarGeo.CENTER_LAT) }
-    var pinLng by remember { mutableDoubleStateOf(active?.longitude ?: BaruaSagarGeo.CENTER_LNG) }
-    var houseNumber by remember { mutableStateOf(active?.houseNumber ?: "") }
-    var street by remember { mutableStateOf(active?.street ?: "") }
-    var landmark by remember { mutableStateOf(active?.landmark ?: "") }
-    var pinCode by remember { mutableStateOf(active?.pinCode ?: "") }
-    var selectedLabel by remember { mutableStateOf(active?.label ?: AddressLabel.HOME) }
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    var editingId by rememberSaveable { mutableStateOf(active?.id) }
+    var hasPin by rememberSaveable { mutableStateOf(active != null) }
+    var revision by remember { mutableStateOf(0) }
+    var dirty by remember { mutableStateOf(false) }
+    var pinLat by rememberSaveable { mutableDoubleStateOf(active?.latitude ?: BaruaSagarGeo.CENTER_LAT) }
+    var pinLng by rememberSaveable { mutableDoubleStateOf(active?.longitude ?: BaruaSagarGeo.CENTER_LNG) }
+    var houseNumber by rememberSaveable { mutableStateOf(active?.houseNumber ?: "") }
+    var street by rememberSaveable { mutableStateOf(active?.street ?: "") }
+    var landmark by rememberSaveable { mutableStateOf(active?.landmark ?: "") }
+    var pinCode by rememberSaveable { mutableStateOf(active?.pinCode ?: "") }
+    var selectedLabel by rememberSaveable { mutableStateOf(active?.label ?: AddressLabel.HOME) }
     var formError by remember { mutableStateOf<String?>(null) }
 
     var boundaryVerified by remember { mutableStateOf<Boolean?>(null) }
     val withinBoundary = boundaryVerified == true
 
-    val applyDetected: (RealGeocodedAddress, Boolean?) -> Unit = { detected, verified ->
-        boundaryVerified = verified
-        pinLat = detected.latitude
-        pinLng = detected.longitude
-        if (detected.houseNumber.isNotBlank()) houseNumber = detected.houseNumber
-        if (detected.street.isNotBlank()) street = detected.street
-        landmark = detected.landmark.takeUnless { it.contains("+") }.orEmpty()
-        if (detected.pinCode.matches(Regex("[0-9]{6}"))) pinCode = detected.pinCode
-        formError = null
+    // Ignore stale GPS/geocoder callbacks after another pin or a manual edit.
+    fun lookup(): (RealGeocodedAddress, Boolean?) -> Unit {
+        val request = ++revision
+        dirty = false
+        boundaryVerified = null
+        return { detected, verified ->
+            if (request == revision) {
+                hasPin = true
+                pinLat = detected.latitude
+                pinLng = detected.longitude
+                boundaryVerified = verified
+                if (!dirty) {
+                    houseNumber = detected.houseNumber
+                    street = detected.street
+                    landmark = detected.landmark.takeUnless { it.contains("+") }.orEmpty()
+                    pinCode = detected.pinCode
+                }
+                formError = null
+            }
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { permissions ->
-        if (permissions.values.any { it }) onDetectGps(applyDetected)
+        if (permissions.values.any { it }) onDetectGps(lookup())
         else formError = "Location permission denied. You can select a pin manually."
     }
 
     LaunchedEffect(Unit) {
-        if (active == null && autoDetect) permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
-        else if (active != null) onReverseGeocodePin(pinLat, pinLng) { _, verified -> boundaryVerified = verified }
+        if (!hasPin && autoDetect) permissionLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+        else if (hasPin) {
+            val request = revision
+            onReverseGeocodePin(pinLat, pinLng) { _, verified -> if (request == revision) boundaryVerified = verified }
+        }
     }
 
     Column(
@@ -188,12 +211,27 @@ fun LocationAddressScreen(
         }
 
         LazyColumn(
+            state = listState,
             contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
             modifier = Modifier
                 .weight(1f)
                 .navigationBarsPadding()
         ) {
+            if (editingId != null) item(key = "new_address") {
+                androidx.compose.material3.TextButton(onClick = {
+                    revision++
+                    editingId = null
+                    hasPin = false
+                    boundaryVerified = null
+                    houseNumber = ""
+                    street = ""
+                    landmark = ""
+                    pinCode = ""
+                    selectedLabel = AddressLabel.OTHER
+                    formError = null
+                }) { Text("+ Add another delivery address", color = BwrRed) }
+            }
             // GPS Auto-Detect Button
             item(key = "gps_button") {
                 OutlinedButton(
@@ -245,7 +283,12 @@ fun LocationAddressScreen(
                         boundaryVerified = null
                         pinLat = newLat
                         pinLng = newLng
-                        onReverseGeocodePin(newLat, newLng, applyDetected)
+                        hasPin = true
+                        houseNumber = ""
+                        street = ""
+                        landmark = ""
+                        pinCode = ""
+                        onReverseGeocodePin(newLat, newLng, lookup())
                     },
                     onRecenterClick = {
                         permissionLauncher.launch(
@@ -288,7 +331,7 @@ fun LocationAddressScreen(
                             )
                             Text(
                                 text = if (withinBoundary) {
-                                    "Pin (${String.format("%.4f", pinLat)}, ${String.format("%.4f", pinLng)}) is verified within Barua Sagar (PIN 284201)."
+                                    "Pin (${String.format("%.4f", pinLat)}, ${String.format("%.4f", pinLng)}) is within the BwrCart delivery area."
                                 } else if (boundaryVerified == false) {
                                     "Selected pin is outside the configured delivery area."
                                 } else {
@@ -351,7 +394,7 @@ fun LocationAddressScreen(
                         OutlinedTextField(
                             colors = fieldColors,
                             value = houseNumber,
-                            onValueChange = { houseNumber = it; formError = null },
+                            onValueChange = { dirty = true; houseNumber = it; formError = null },
                             label = { Text("House / Flat / Shop Number *") },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
@@ -363,7 +406,7 @@ fun LocationAddressScreen(
                         OutlinedTextField(
                             colors = fieldColors,
                             value = street,
-                            onValueChange = { street = it; formError = null },
+                            onValueChange = { dirty = true; street = it; formError = null },
                             label = { Text("Street / Mohalla / Colony *") },
                             singleLine = true,
                             shape = RoundedCornerShape(12.dp),
@@ -376,7 +419,7 @@ fun LocationAddressScreen(
                             OutlinedTextField(
                             colors = fieldColors,
                                 value = landmark,
-                                onValueChange = { landmark = it },
+                                onValueChange = { dirty = true; landmark = it },
                                 label = { Text("Landmark") },
                                 singleLine = true,
                                 shape = RoundedCornerShape(12.dp),
@@ -389,6 +432,7 @@ fun LocationAddressScreen(
                                 value = pinCode,
                                 onValueChange = { input ->
                                     val digits = input.filter { it.isDigit() }.take(6)
+                                    dirty = true
                                     pinCode = digits
                                     formError = null
                                 },
@@ -413,9 +457,10 @@ fun LocationAddressScreen(
                         Button(
                             onClick = {
                                 when {
+                                    !hasPin -> formError = "Tap the map or use GPS to set a delivery pin."
                                     houseNumber.isBlank() -> formError = "Enter your house, flat, or shop number."
                                     street.isBlank() -> formError = "Enter your street or locality in Barua Sagar."
-                                    pinCode.length != 6 -> formError = "Enter a valid 6-digit PIN code (284201)."
+                                    !pinCode.matches(Regex("[1-9][0-9]{5}")) -> formError = "Enter a valid six-digit PIN code."
                                     else -> {
                                         val address = SavedAddress(
                                             id = editingId ?: "addr_${UUID.randomUUID()}",
@@ -522,6 +567,10 @@ fun LocationAddressScreen(
                             IconButton(
                                 onClick = {
                                     boundaryVerified = null
+                                    revision++
+                                    hasPin = true
+                                    formError = null
+                                    scope.launch { listState.animateScrollToItem(0) }
                                     editingId = addr.id
                                     houseNumber = addr.houseNumber
                                     street = addr.street

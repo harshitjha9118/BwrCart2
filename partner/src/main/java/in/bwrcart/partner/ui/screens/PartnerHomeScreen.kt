@@ -6,6 +6,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -464,7 +466,7 @@ private fun AvailableOfferCard(
                 Icon(Icons.Rounded.LocationOn, contentDescription = null, tint = CoreColors.Green, modifier = Modifier.size(16.dp))
                 Spacer(modifier = Modifier.width(6.dp))
                 Text(
-                    text = "${order.deliveryAddress.ifBlank { order.street }} • $dropDist",
+                    text = if (order.hasDrop) "${order.deliveryAddress} • $dropDist" else "Delivery details after acceptance",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 2,
@@ -472,7 +474,7 @@ private fun AvailableOfferCard(
                 )
             }
             Text(
-                text = "COD to collect: ₹${order.totalInr} • ${order.items.sumOf { it.quantity }} items",
+                text = "Collect ₹${order.totalInr} on delivery",
                 style = MaterialTheme.typography.labelMedium,
                 color = CoreColors.Amber
             )
@@ -528,7 +530,7 @@ private fun IncomingOrderPopupOverlay(
             shadowElevation = 12.dp,
             modifier = Modifier.fillMaxWidth()
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.padding(18.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.verticalScroll(rememberScrollState()).padding(18.dp)) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween,
@@ -538,7 +540,7 @@ private fun IncomingOrderPopupOverlay(
                         Icon(Icons.Rounded.NotificationsActive, contentDescription = null, tint = CoreColors.Red)
                         Spacer(modifier = Modifier.width(8.dp))
                         Column {
-                            Text("NEW DELIVERY REQUEST", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = CoreColors.Red)
+                            Text(if (order.needsResponse) "ASSIGNED TO YOU" else "NEW DELIVERY", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = CoreColors.Red)
                             Text("Order #${order.id.take(10)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
@@ -576,13 +578,13 @@ private fun IncomingOrderPopupOverlay(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(12.dp)) {
                         Column {
-                            Text("PICKUP • $pickupDist", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = CoreColors.Red)
+                            Text(if (order.hasPickup) "PICKUP • $pickupDist" else "PICKUP", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = CoreColors.Red)
                             Text(order.shopName, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold))
                             Text(order.shopAddress.ifBlank { "Barua Sagar" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         Column {
-                            Text("DELIVERY • $dropDist", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = CoreColors.Green)
-                            Text(order.customerName, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold))
+                            Text(if (order.hasDrop) "DELIVERY • $dropDist" else "DELIVERY", style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold), color = CoreColors.Green)
+                            Text(order.customerName.ifBlank { "Details after acceptance" }, style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold))
                             Text(order.deliveryAddress.ifBlank { "${order.houseNumber} ${order.street}" }, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }

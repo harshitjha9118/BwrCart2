@@ -357,12 +357,12 @@ fun ProfileScreen(
                     .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
                 Text(
-                    text = "My Account",
+                    text = "My profile",
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.ExtraBold),
                     color = BwrBlack
                 )
                 Text(
-                    text = "BwrCart • Barua Sagar, Jhansi (284201)",
+                    text = "BwrCart  ·  $orderCount orders  ·  $savedAddressCount saved addresses",
                     style = MaterialTheme.typography.bodySmall,
                     color = BwrMuted
                 )

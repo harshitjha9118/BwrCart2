@@ -151,11 +151,15 @@ fun BwrCartApp(
     val currentRoute = navBackStackEntry?.destination?.route
     var locationPromptShown by rememberSaveable { mutableStateOf(false) }
     var showLocationPrompt by rememberSaveable { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(currentRoute, activeAddress, savedAddresses) {
         if (currentRoute == Routes.EXPLORE && activeAddress == null && savedAddresses.isEmpty() && !locationPromptShown) {
             kotlinx.coroutines.delay(700)
             locationPromptShown = true
-            showLocationPrompt = true
+            if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_FINE_LOCATION)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                navController.navigate(Routes.LOCATION)
+            } else showLocationPrompt = true
         }
     }
     if (showLocationPrompt && currentRoute == Routes.EXPLORE) {
@@ -373,6 +377,7 @@ fun BwrCartApp(
                 }
 
                 composable(Routes.CART) {
+                    Box(Modifier.padding(bottom = innerPadding.calculateBottomPadding())) {
                     CartScreen(
                         cartItems = cartItems,
                         deliveryFeeInr = storefrontConfig.deliveryFeeInr,
@@ -383,8 +388,9 @@ fun BwrCartApp(
                         onProceedToCheckout = {
                             navController.navigate(Routes.CHECKOUT) { launchSingleTop = true }
                         },
-                        bottomContentPadding = innerPadding.calculateBottomPadding()
+                        bottomContentPadding = 0.dp
                     )
+                    }
                 }
 
                 composable(Routes.CHECKOUT) {

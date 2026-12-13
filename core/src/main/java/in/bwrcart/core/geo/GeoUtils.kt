@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
@@ -174,7 +175,7 @@ class RealLocationHelper(private val context: Context) {
     suspend fun fetchCurrentGpsLocation(): Location? {
         if (!hasLocationPermission()) return null
         val fused = LocationServices.getFusedLocationProviderClient(context)
-        return suspendCancellableCoroutine { cont ->
+        return withTimeoutOrNull(15_000) { suspendCancellableCoroutine { cont ->
             val cts = CancellationTokenSource()
             cont.invokeOnCancellation { cts.cancel() }
             fused.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, cts.token)
@@ -182,12 +183,16 @@ class RealLocationHelper(private val context: Context) {
                     if (loc != null) cont.resume(loc)
                     else {
                         fused.lastLocation
-                            .addOnSuccessListener { last -> cont.resume(last) }
+                            .addOnSuccessListener { last ->
+                                cont.resume(last?.takeIf {
+                                    android.os.SystemClock.elapsedRealtimeNanos() - it.elapsedRealtimeNanos < 60_000_000_000L
+                                })
+                            }
                             .addOnFailureListener { cont.resume(null) }
                     }
                 }
                 .addOnFailureListener { cont.resume(null) }
-        }
+        } }
     }
 
     /**
@@ -200,9 +205,16 @@ class RealLocationHelper(private val context: Context) {
                 if (!Geocoder.isPresent()) return@runCatching null
                 val geocoder = Geocoder(context, Locale("en", "IN"))
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    suspendCancellableCoroutine { cont ->
-                        geocoder.getFromLocation(lat, lng, 1) { list ->
-                            cont.resume(list.firstOrNull())
+                    withTimeoutOrNull(8_000) {
+                        suspendCancellableCoroutine<Address?> { cont ->
+                            geocoder.getFromLocation(lat, lng, 1, object : Geocoder.GeocodeListener {
+                                override fun onGeocode(addresses: MutableList<Address>) {
+                                    if (cont.isActive) cont.resume(addresses.firstOrNull())
+                                }
+                                override fun onError(errorMessage: String?) {
+                                    if (cont.isActive) cont.resume(null)
+                                }
+                            })
                         }
                     }
                 } else {
@@ -212,17 +224,20 @@ class RealLocationHelper(private val context: Context) {
             }.getOrNull()
 
             val house = address?.subThoroughfare?.trim().orEmpty()
-            val street = listOfNotNull(
-                address?.thoroughfare?.trim(),
-                address?.subLocality?.trim(),
-                address?.locality?.trim()
-            ).filter { it.isNotBlank() }.distinct().joinToString(", ")
-
+            val line = address?.getAddressLine(0).orEmpty()
+            val pin = address?.postalCode?.trim()?.takeIf { it.matches(Regex("[0-9]{6}")) }
+                ?: Regex("""\b[1-9][0-9]{5}\b""").find(line)?.value.orEmpty()
+            val parts = line.split(',').map { it.trim() }
+                .filterNot { it == house || it.contains("+") || it.equals("India", true) }
+                .map { if (pin.isBlank()) it else it.replace(pin, "").trim() }
+                .filter(String::isNotBlank)
+            val street = parts.ifEmpty {
+                listOfNotNull(address?.thoroughfare, address?.subLocality, address?.locality,
+                    address?.subAdminArea, address?.adminArea).filter(String::isNotBlank)
+            }.distinct().joinToString(", ")
             val landmark = address?.featureName?.trim()
-                ?.takeIf { it.isNotBlank() && it != house && it != street && !it.all(Char::isDigit) }
+                ?.takeIf { it.isNotBlank() && it != house && !street.contains(it) && !it.all(Char::isDigit) }
                 .orEmpty()
-
-            val pin = address?.postalCode?.trim()?.filter(Char::isDigit)?.take(6).orEmpty()
 
             RealGeocodedAddress(
                 latitude = lat,
