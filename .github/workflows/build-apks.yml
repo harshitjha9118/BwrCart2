@@ -39,6 +39,32 @@ jobs:
           npm ci --prefix ci --ignore-scripts
           node ci/delivery.mjs reference/database
 
+  lint:
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-36 platforms;android-36.1 build-tools;36.0.0'
+      - name: Run Android lint on the library and all three apps
+        run: |
+          ci/configure.sh
+          ./gradlew :core:lintDebug :app:lintDebug :partner:lintDebug :admin:lintDebug --continue
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Lint-reports
+          path: '*/build/reports/lint-results-debug.html'
+          if-no-files-found: warn
+
   android:
     runs-on: ubuntu-latest
     timeout-minutes: 35

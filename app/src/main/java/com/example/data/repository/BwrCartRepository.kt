@@ -539,7 +539,8 @@ class BwrCartRepository(
             storeName = shopName,
             name = name,
             menuSection = category.ifBlank { "Menu" },
-            description = description,
+            // Hide the stock import placeholder without changing the shop's product record.
+            description = description.takeUnless { it.trim().equals("Sample product", ignoreCase = true) }.orEmpty(),
             packInfo = packInfo,
             priceInr = priceInr,
             isVeg = isVeg,

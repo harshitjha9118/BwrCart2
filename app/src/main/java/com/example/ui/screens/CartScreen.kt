@@ -70,6 +70,7 @@ fun CartScreen(
     onProceedToCheckout: () -> Unit,
     bottomContentPadding: Dp
 ) {
+    val itemCount = cartItems.sumOf { it.quantity }
     val subtotal = cartItems.sumOf { it.lineTotalInr }
     val deliveryCharge = if (cartItems.isNotEmpty()) deliveryFeeInr else 0
     val finalTotal = subtotal + deliveryCharge
@@ -95,7 +96,11 @@ fun CartScreen(
                         color = BwrBlack
                     )
                     Text(
-                        text = if (cartItems.isEmpty()) "Barua Sagar Express Delivery" else "${cartItems.sumOf { it.quantity }} items ready for checkout",
+                        text = when (itemCount) {
+                            0 -> "Barua Sagar Express Delivery"
+                            1 -> "1 item ready for checkout"
+                            else -> "$itemCount items ready for checkout"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = BwrMuted
                     )
@@ -297,7 +302,7 @@ fun CartScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Cash on Delivery only • Verified server pricing",
+                                        text = "Pay cash on delivery",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = VegGreen
                                     )
