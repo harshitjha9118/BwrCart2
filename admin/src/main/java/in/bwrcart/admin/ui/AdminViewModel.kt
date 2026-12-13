@@ -165,7 +165,7 @@ class AdminViewModel(
 ) : ViewModel() {
 
     val session: StateFlow<AuthSession> = repository.sessionFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AuthSession())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AuthSession())
 
     val isOnlineNetwork: StateFlow<Boolean> = networkMonitor.observeOnline()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
@@ -179,6 +179,7 @@ class AdminViewModel(
     val messages = _messages.asSharedFlow()
 
     private var pollingJob: Job? = null
+    private var syncJob: Job? = null
     private var knownOrderIds: Set<String> = emptySet()
 
     fun verifySessionOnLaunch(onResult: (Boolean) -> Unit) {
@@ -231,7 +232,8 @@ class AdminViewModel(
     }
 
     fun syncNow(initial: Boolean = false) {
-        viewModelScope.launch {
+        syncJob?.cancel()
+        syncJob = viewModelScope.launch {
             if (initial) _uiState.update { it.copy(isLoading = true, syncError = null) }
             when (val res = repository.syncAllAdminData()) {
                 is ApiResult.Success -> {
@@ -328,11 +330,10 @@ class AdminViewModel(
                 "name" to name.trim(),
                 "category" to category,
                 "address" to address.trim(),
-                "pickup_lat" to lat,
-                "pickup_lng" to lng,
+
                 "active" to (isActive && isOpen),
                 "image_url" to (finalCover ?: finalLogo)
-            )
+            ) + if (lat.isFinite() && lng.isFinite()) mapOf("pickup_lat" to lat, "pickup_lng" to lng) else emptyMap()
             val res = repository.saveShop(shopId, payload)
             _uiState.update { it.copy(isBusyAction = false) }
             when (res) {
@@ -453,11 +454,13 @@ class AdminViewModel(
         }
     }
 
-    fun cancelOrderAdmin(orderId: String) {
+    fun cancelOrderAdmin(orderId: String) = advanceOrder(orderId, "cancelled")
+
+    fun advanceOrder(orderId: String, status: String) {
         viewModelScope.launch {
-            when (val res = repository.updateOrderStatusAdmin(orderId, "cancelled")) {
+            when (val res = repository.updateOrderStatusAdmin(orderId, status)) {
                 is ApiResult.Success -> {
-                    emitMessage("Order #${orderId.take(8)} cancelled by admin")
+                    emitMessage("Order #${orderId.take(8)} updated to $status")
                     syncNow()
                 }
                 is ApiResult.Error -> emitMessage(res.message)
@@ -557,7 +560,6 @@ class AdminViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isBusyAction = true) }
             val res = repository.recordRiderPayout(
-                idempotencyKey = UUID.randomUUID().toString(),
                 riderId = riderSummary.profile.id,
                 amountInr = amountInr,
                 ref = ref.trim()
@@ -582,7 +584,6 @@ class AdminViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isBusyAction = true) }
             val res = repository.recordCodDeposit(
-                idempotencyKey = UUID.randomUUID().toString(),
                 riderId = riderSummary.profile.id,
                 amountInr = amountInr,
                 ref = ref.trim()

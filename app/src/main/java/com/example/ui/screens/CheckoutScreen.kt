@@ -54,6 +54,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -102,10 +103,10 @@ fun CheckoutScreen(
     onTrackOrder: (String) -> Unit,
     onReturnHome: () -> Unit
 ) {
-    var customerName by remember(userSession.fullName) {
+    var customerName by rememberSaveable(userSession.fullName) {
         mutableStateOf(userSession.fullName.ifBlank { "" })
     }
-    var customerPhone by remember(userSession.phone) {
+    var customerPhone by rememberSaveable(userSession.phone) {
         mutableStateOf(userSession.phone.ifBlank { "" })
     }
     var validationError by remember { mutableStateOf<String?>(null) }

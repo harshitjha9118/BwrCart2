@@ -15,6 +15,7 @@ import `in`.bwrcart.core.model.RiderSettlementDto
 import `in`.bwrcart.core.model.ShopDto
 import `in`.bwrcart.core.model.TrackMyRiderDto
 import okhttp3.RequestBody
+import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.GET
@@ -57,23 +58,18 @@ data class AuthTokenResponse(
 
 @JsonClass(generateAdapter = true)
 data class PlaceLocalOrderItemParam(
-    @Json(name = "product_id") val productId: String,
-    val quantity: Int
+    @Json(name = "id") val productId: String,
+    @Json(name = "qty") val quantity: Int
 )
 
 @JsonClass(generateAdapter = true)
 data class PlaceLocalOrderRpcRequest(
-    @Json(name = "p_idempotency_key") val idempotencyKey: String,
-    @Json(name = "p_shop_id") val shopId: String,
     @Json(name = "p_items") val items: List<PlaceLocalOrderItemParam>,
-    @Json(name = "p_customer_name") val customerName: String,
-    @Json(name = "p_customer_phone") val customerPhone: String,
-    @Json(name = "p_house_number") val houseNumber: String,
-    @Json(name = "p_street") val street: String,
-    @Json(name = "p_landmark") val landmark: String,
-    @Json(name = "p_pin_code") val pinCode: String,
-    @Json(name = "p_delivery_lat") val deliveryLat: Double,
-    @Json(name = "p_delivery_lng") val deliveryLng: Double
+    @Json(name = "p_name") val customerName: String,
+    @Json(name = "p_phone") val customerPhone: String,
+    @Json(name = "p_address") val address: String,
+    @Json(name = "p_lat") val deliveryLat: Double,
+    @Json(name = "p_lng") val deliveryLng: Double
 )
 
 @JsonClass(generateAdapter = true)
@@ -84,60 +80,53 @@ data class InDeliveryAreaRpcRequest(
 
 @JsonClass(generateAdapter = true)
 data class SaveBoundaryRpcRequest(
-    @Json(name = "p_polygon") val polygon: List<BoundaryPointDto>
+    @Json(name = "p_polygon") val polygon: List<List<Double>>
 )
 
 @JsonClass(generateAdapter = true)
 data class ReportRiderRpcRequest(
-    @Json(name = "p_is_online") val isOnline: Boolean,
+    @Json(name = "p_online") val isOnline: Boolean,
     @Json(name = "p_lat") val lat: Double?,
     @Json(name = "p_lng") val lng: Double?,
-    @Json(name = "p_accuracy") val accuracy: Float? = null,
-    @Json(name = "p_heading") val heading: Float? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class RespondDeliveryRpcRequest(
-    @Json(name = "p_order_id") val orderId: String,
+    @Json(name = "p_id") val orderId: String,
     @Json(name = "p_accept") val accept: Boolean
 )
 
 @JsonClass(generateAdapter = true)
 data class AdvanceOrderRpcRequest(
-    @Json(name = "p_order_id") val orderId: String,
-    @Json(name = "p_next_status") val nextStatus: String
+    @Json(name = "p_id") val orderId: String,
+    @Json(name = "p_status") val nextStatus: String,
+    @Json(name = "p_rider") val rider: String? = null
 )
 
 @JsonClass(generateAdapter = true)
 data class OrderIdRpcRequest(
-    @Json(name = "p_order_id") val orderId: String
+    @Json(name = "p_id") val orderId: String
 )
 
 @JsonClass(generateAdapter = true)
 data class ReviewOrderRpcRequest(
-    @Json(name = "p_order_id") val orderId: String,
-    @Json(name = "p_stars") val stars: Int,
-    @Json(name = "p_comment") val comment: String
+    @Json(name = "p_id") val orderId: String,
+    @Json(name = "p_rating") val stars: Int,
+    @Json(name = "p_review") val comment: String
 )
 
 @JsonClass(generateAdapter = true)
 data class SettlementRpcRequest(
-    @Json(name = "p_idempotency_key") val idempotencyKey: String,
-    @Json(name = "p_rider_id") val riderId: String,
-    @Json(name = "p_amount_inr") val amountInr: Int,
-    @Json(name = "p_transaction_ref") val transactionRef: String
+    @Json(name = "p_rider") val riderId: String,
+    @Json(name = "p_amount") val amountInr: Int,
+    @Json(name = "p_reference") val transactionRef: String
 )
 
 @JsonClass(generateAdapter = true)
-data class RegisterPushTokenRpcRequest(
-    @Json(name = "p_fcm_token") val fcmToken: String,
-    @Json(name = "p_app_role") val appRole: String
-)
+data class PushTokenRpcRequest(@Json(name = "p_token") val token: String)
 
 @JsonClass(generateAdapter = true)
-data class UnregisterPushTokenRpcRequest(
-    @Json(name = "p_fcm_token") val fcmToken: String
-)
+data class ConfirmDeliveryRequest(@Json(name = "p_id") val id: String, @Json(name = "p_code") val code: String)
 
 @JsonClass(generateAdapter = true)
 data class ManageRiderEdgeRequest(
@@ -146,6 +135,7 @@ data class ManageRiderEdgeRequest(
     val email: String? = null,
     val password: String? = null,
     @Json(name = "full_name") val fullName: String? = null,
+    val name: String? = fullName,
     val phone: String? = null,
     @Json(name = "vehicle_info") val vehicleInfo: String? = null,
     @Json(name = "is_active") val isActive: Boolean? = null
@@ -154,6 +144,7 @@ data class ManageRiderEdgeRequest(
 @JsonClass(generateAdapter = true)
 data class ManageRiderEdgeResponse(
     val ok: Boolean = false,
+    val id: String? = null,
     @Json(name = "rider_id") val riderId: String? = null,
     val error: String? = null
 )
@@ -185,7 +176,7 @@ interface SupabaseEcosystemApi {
         @Body body: AuthRecoverRequest
     ): Response<Unit>
 
-    @POST("auth/v1/logout")
+    @POST("auth/v1/logout?scope=local")
     suspend fun signOut(
         @Header("apikey") apiKey: String,
         @Header("Authorization") bearer: String
@@ -276,15 +267,6 @@ interface SupabaseEcosystemApi {
         @Query("order") order: String = "created_at.desc"
     ): Response<List<OrderDto>>
 
-    @Headers("Prefer: return=representation")
-    @PATCH("rest/v1/orders")
-    suspend fun patchOrderAdmin(
-        @Header("apikey") apiKey: String,
-        @Header("Authorization") bearer: String,
-        @Query("id") idFilter: String,
-        @Body updates: Map<String, @JvmSuppressWildcards Any?>
-    ): Response<List<OrderDto>>
-
     // -------- SETTINGS, BOUNDARY, RIDER LIVE, FINANCIALS, REVIEWS --------
     @GET("rest/v1/settings")
     suspend fun getSettings(
@@ -359,13 +341,40 @@ interface SupabaseEcosystemApi {
         @Body payload: ManageRiderEdgeRequest
     ): Response<ManageRiderEdgeResponse>
 
-    // -------- ALL 13 EXISTING RPC FUNCTIONS --------
+    @POST("rest/v1/rpc/available_delivery_offers")
+    suspend fun offers(
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") bearer: String,
+        @Body payload: Map<String, String> = emptyMap()
+    ): Response<List<OrderDto>>
+
+    @POST("rest/v1/rpc/claim_delivery_offer")
+    suspend fun claimOffer(
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") bearer: String,
+        @Body payload: RespondDeliveryRpcRequest
+    ): Response<ResponseBody>
+
+    @POST("rest/v1/rpc/my_delivery_otp")
+    suspend fun deliveryCode(
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") bearer: String,
+        @Body payload: OrderIdRpcRequest
+    ): Response<String>
+
+    @POST("rest/v1/rpc/confirm_delivery_otp")
+    suspend fun confirmDelivery(
+        @Header("apikey") apiKey: String,
+        @Header("Authorization") bearer: String,
+        @Body payload: ConfirmDeliveryRequest
+    ): Response<Boolean>
+
     @POST("rest/v1/rpc/place_local_order")
     suspend fun rpcPlaceLocalOrder(
         @Header("apikey") apiKey: String,
         @Header("Authorization") bearer: String,
         @Body payload: PlaceLocalOrderRpcRequest
-    ): Response<OrderDto>
+    ): Response<Long>
 
     @POST("rest/v1/rpc/in_delivery_area")
     suspend fun rpcInDeliveryArea(
@@ -379,75 +388,75 @@ interface SupabaseEcosystemApi {
         @Header("apikey") apiKey: String,
         @Header("Authorization") bearer: String,
         @Body payload: SaveBoundaryRpcRequest
-    ): Response<Boolean>
+    ): Response<ResponseBody>
 
     @POST("rest/v1/rpc/report_rider")
     suspend fun rpcReportRider(
         @Header("apikey") apiKey: String,
         @Header("Authorization") bearer: String,
         @Body payload: ReportRiderRpcRequest
-    ): Response<Boolean>
+    ): Response<ResponseBody>
 
     @POST("rest/v1/rpc/respond_delivery")
     suspend fun rpcRespondDelivery(
         @Header("apikey") apiKey: String,
         @Header("Authorization") bearer: String,
         @Body payload: RespondDeliveryRpcRequest
-    ): Response<OrderDto>
+    ): Response<ResponseBody>
 
     @POST("rest/v1/rpc/advance_order")
     suspend fun rpcAdvanceOrder(
         @Header("apikey") apiKey: String,
         @Header("Authorization") bearer: String,
         @Body payload: AdvanceOrderRpcRequest
-    ): Response<Boolean>
+    ): Response<ResponseBody>
 
     @POST("rest/v1/rpc/track_my_rider")
     suspend fun rpcTrackMyRider(
         @Header("apikey") apiKey: String,
         @Header("Authorization") bearer: String,
         @Body payload: OrderIdRpcRequest
-    ): Response<TrackMyRiderDto>
+    ): Response<List<TrackMyRiderDto>>
 
     @POST("rest/v1/rpc/cancel_customer_order")
     suspend fun rpcCancelCustomerOrder(
         @Header("apikey") apiKey: String,
         @Header("Authorization") bearer: String,
         @Body payload: OrderIdRpcRequest
-    ): Response<OrderDto>
+    ): Response<ResponseBody>
 
     @POST("rest/v1/rpc/review_order")
     suspend fun rpcReviewOrder(
         @Header("apikey") apiKey: String,
         @Header("Authorization") bearer: String,
         @Body payload: ReviewOrderRpcRequest
-    ): Response<OrderReviewDto>
+    ): Response<ResponseBody>
 
     @POST("rest/v1/rpc/record_rider_settlement")
     suspend fun rpcRecordRiderSettlement(
         @Header("apikey") apiKey: String,
         @Header("Authorization") bearer: String,
         @Body payload: SettlementRpcRequest
-    ): Response<RiderSettlementDto>
+    ): Response<ResponseBody>
 
     @POST("rest/v1/rpc/record_cod_deposit")
     suspend fun rpcRecordCodDeposit(
         @Header("apikey") apiKey: String,
         @Header("Authorization") bearer: String,
         @Body payload: SettlementRpcRequest
-    ): Response<CodDepositDto>
+    ): Response<ResponseBody>
 
     @POST("rest/v1/rpc/register_push_token")
     suspend fun rpcRegisterPushToken(
         @Header("apikey") apiKey: String,
         @Header("Authorization") bearer: String,
-        @Body payload: RegisterPushTokenRpcRequest
-    ): Response<Boolean>
+        @Body payload: PushTokenRpcRequest
+    ): Response<ResponseBody>
 
     @POST("rest/v1/rpc/unregister_push_token")
     suspend fun rpcUnregisterPushToken(
         @Header("apikey") apiKey: String,
         @Header("Authorization") bearer: String,
-        @Body payload: UnregisterPushTokenRpcRequest
-    ): Response<Boolean>
+        @Body payload: PushTokenRpcRequest
+    ): Response<ResponseBody>
 }

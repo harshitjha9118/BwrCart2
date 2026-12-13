@@ -73,6 +73,7 @@ object GeoUtils {
     }
 
     fun formatStraightLineDistance(lat1: Double, lng1: Double, lat2: Double, lng2: Double): String {
+        if (!lat1.isFinite() || !lng1.isFinite() || !lat2.isFinite() || !lng2.isFinite()) return "Distance unavailable"
         val km = straightLineDistanceKm(lat1, lng1, lat2, lng2)
         return String.format(Locale.US, "%.1f km (direct)", km)
     }
@@ -129,8 +130,11 @@ object GeoUtils {
 
     fun parseIsoMillis(iso: String?): Long? {
         if (iso.isNullOrBlank()) return null
+        // SimpleDateFormat treats all fractional digits as milliseconds, including microseconds.
+        val normalized = iso.replace(Regex("""[.](\d+)(?=Z|[+-])""")) {
+            "." + it.groupValues[1].take(3).padEnd(3, '0')
+        }
         val patterns = listOf(
-            "yyyy-MM-dd'T'HH:mm:ss.SSSSSSXXX",
             "yyyy-MM-dd'T'HH:mm:ss.SSSXXX",
             "yyyy-MM-dd'T'HH:mm:ssXXX",
             "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'",
@@ -140,7 +144,7 @@ object GeoUtils {
             val parsed = runCatching {
                 SimpleDateFormat(pattern, Locale.US).apply {
                     timeZone = TimeZone.getTimeZone("UTC")
-                }.parse(iso)?.time
+                }.parse(normalized)?.time
             }.getOrNull()
             if (parsed != null) return parsed
         }

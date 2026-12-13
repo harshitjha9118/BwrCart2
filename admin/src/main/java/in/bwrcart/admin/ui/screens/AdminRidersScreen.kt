@@ -251,12 +251,12 @@ fun AdminRidersScreen(
                 Text("Provisioned server-side via Supabase Edge Function `manage-rider`.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Full Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Rider Email *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Initial Password (min 6) *") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Initial Password (min 8) *") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = phone, onValueChange = { phone = it.filter(Char::isDigit).take(10) }, label = { Text("10-Digit Phone") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = vehicle, onValueChange = { vehicle = it }, label = { Text("Vehicle Info (e.g. Bike UP-93)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
                 Button(
-                    enabled = !uiState.isBusyAction && name.isNotBlank() && email.contains("@") && password.length >= 6,
+                    enabled = !uiState.isBusyAction && name.isNotBlank() && email.contains("@") && password.length >= 8 && phone.matches(Regex("[0-9]{10}")),
                     onClick = {
                         onCreateRider(name, email, password, phone, vehicle) {
                             showCreateSheet = false

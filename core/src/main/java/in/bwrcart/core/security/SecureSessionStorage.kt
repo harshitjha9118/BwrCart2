@@ -128,6 +128,7 @@ class SecureSessionStorage(private val context: Context, keyAliasSuffix: String)
         context.ecosystemAuthDataStore.edit { it[Keys.SOUND_ENABLED] = enabled }
     }
 
+    @Synchronized
     private fun getOrCreateKey(): SecretKey? = runCatching {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(keyAlias, null) as? SecretKey) ?: run {
@@ -147,7 +148,7 @@ class SecureSessionStorage(private val context: Context, keyAliasSuffix: String)
 
     private fun encrypt(plain: String): String {
         if (plain.isEmpty()) return ""
-        val key = getOrCreateKey() ?: return ""
+        val key = checkNotNull(getOrCreateKey()) { "Android Keystore unavailable" }
         return runCatching {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key)
@@ -157,7 +158,7 @@ class SecureSessionStorage(private val context: Context, keyAliasSuffix: String)
             System.arraycopy(iv, 0, combined, 0, iv.size)
             System.arraycopy(encrypted, 0, combined, iv.size, encrypted.size)
             Base64.encodeToString(combined, Base64.NO_WRAP)
-        }.getOrDefault("")
+        }.getOrThrow()
     }
 
     private fun decrypt(encoded: String): String {

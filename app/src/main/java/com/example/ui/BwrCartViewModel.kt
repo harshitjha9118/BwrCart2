@@ -33,7 +33,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import java.util.UUID
+import kotlinx.coroutines.Job
 
 data class StoreSwitchPrompt(
     val currentStoreName: String,
@@ -114,7 +114,6 @@ class BwrCartViewModel(
     private val _isSubmittingOrder = MutableStateFlow(false)
     val isSubmittingOrder: StateFlow<Boolean> = _isSubmittingOrder.asStateFlow()
 
-    private val _checkoutIdempotencyKey = MutableStateFlow(UUID.randomUUID().toString())
 
     private val _authLoading = MutableStateFlow(false)
     val authLoading: StateFlow<Boolean> = _authLoading.asStateFlow()
@@ -173,8 +172,19 @@ class BwrCartViewModel(
         }
     }
 
+    private var trackingJob: Job? = null
+    private var trackingId: String? = null
+    private val _deliveryCode = MutableStateFlow<String?>(null)
+    val deliveryCode = _deliveryCode.asStateFlow()
+
     fun pollTrackedOrderOnce(orderId: String) {
-        viewModelScope.launch {
+        if (trackingId != orderId) {
+            trackingJob?.cancel()
+            _deliveryCode.value = null
+            _trackedRider.value = null
+            trackingId = orderId
+        } else if (trackingJob?.isActive == true) return
+        trackingJob = viewModelScope.launch {
             when (val orderRes = repository.fetchSingleOrder(orderId)) {
                 is ApiResult.Success -> {
                     _trackedOrder.value = orderRes.data
@@ -187,9 +197,15 @@ class BwrCartViewModel(
                 }
                 is ApiResult.Error -> Unit
             }
+            if (_trackedOrder.value?.status != com.example.data.model.OrderStatus.PICKED_UP) {
+                _trackedRider.value = null
+                _deliveryCode.value = null
+                return@launch
+            }
+            if (_deliveryCode.value == null) _deliveryCode.value = repository.deliveryCode(orderId)
             when (val riderRes = repository.trackMyRider(orderId)) {
                 is ApiResult.Success -> _trackedRider.value = riderRes.data
-                is ApiResult.Error -> Unit
+                is ApiResult.Error -> _trackedRider.value = null
             }
         }
     }
@@ -321,10 +337,6 @@ class BwrCartViewModel(
         }
     }
 
-    fun refreshCheckoutSessionKey() {
-        _checkoutIdempotencyKey.value = UUID.randomUUID().toString()
-    }
-
     fun submitOrder(
         address: SavedAddress,
         customerName: String,
@@ -339,7 +351,6 @@ class BwrCartViewModel(
         viewModelScope.launch {
             _isSubmittingOrder.value = true
             val res = repository.placeOrderOnServer(
-                idempotencyKey = _checkoutIdempotencyKey.value,
                 address = address,
                 customerName = customerName,
                 customerPhone = customerPhone
@@ -347,7 +358,6 @@ class BwrCartViewModel(
             _isSubmittingOrder.value = false
             when (res) {
                 is ApiResult.Success -> {
-                    _checkoutIdempotencyKey.value = UUID.randomUUID().toString()
                     refreshOrders()
                     onSuccess(res.data)
                 }
@@ -460,6 +470,8 @@ class BwrCartViewModel(
 
     fun logout(onDone: () -> Unit) {
         viewModelScope.launch {
+            trackingJob?.cancel()
+            _deliveryCode.value = null
             repository.signOut()
             _orders.value = emptyList()
             _trackedOrder.value = null

@@ -54,6 +54,8 @@ class BwrCartRepository(
     private val gateway: SupabaseGateway
 ) {
     private val orderSubmitMutex = Mutex()
+    @Volatile private var pickupByProduct = emptyMap<String, Store>()
+
 
     val isSupabaseConfigured: Boolean get() = gateway.config.isConfigured
 
@@ -140,10 +142,12 @@ class BwrCartRepository(
 
         val shops = (shopsRes as ApiResult.Success).data.map { it.toStore() }
         val shopNameMap = shops.associate { it.id to it.name }
-        val products = (productsRes as ApiResult.Success).data.map { dto ->
+        val products = (productsRes as ApiResult.Success).data.filter { it.shopId in shopNameMap }.map { dto ->
             dto.toProduct(shopName = shopNameMap[dto.shopId].orEmpty())
         }
 
+        val byId = shops.associateBy { it.id }
+        pickupByProduct = products.mapNotNull { product -> byId[product.storeId]?.let { product.id to it } }.toMap()
         val settingsDto = (settingsRes as? ApiResult.Success)?.data?.firstOrNull()
         val polygon = (boundaryRes as? ApiResult.Success)?.data?.firstOrNull()?.polygonJson.orEmpty()
 
@@ -229,13 +233,13 @@ class BwrCartRepository(
         }
         return when (res) {
             is ApiResult.Success -> {
-                val dto = res.data
-                if (!dto.assigned || dto.riderId.isNullOrBlank()) {
+                val dto = res.data.firstOrNull()
+                if (dto?.latitude == null || dto.longitude == null || GeoUtils.isLocationStale(dto.updatedAt, 90_000)) {
                     ApiResult.Success(null)
                 } else {
                     ApiResult.Success(
                         LiveRiderLocation(
-                            riderId = dto.riderId!!,
+                            riderId = dto.riderId.orEmpty(),
                             riderName = dto.riderName.orEmpty(),
                             riderPhone = dto.riderPhone.orEmpty(),
                             latitude = dto.latitude,
@@ -249,8 +253,14 @@ class BwrCartRepository(
         }
     }
 
+    suspend fun deliveryCode(orderId: String): String? {
+        val result = gateway.authorizedCall {
+            gateway.api!!.deliveryCode(gateway.config.supabaseAnonKey, it, OrderIdRpcRequest(orderId))
+        }
+        return (result as? ApiResult.Success)?.data?.takeIf { it.matches(Regex("[0-9]{6}")) }
+    }
+
     suspend fun placeOrderOnServer(
-        idempotencyKey: String,
         address: SavedAddress,
         customerName: String,
         customerPhone: String
@@ -270,17 +280,11 @@ class BwrCartRepository(
             return ApiResult.Error("Selected delivery location is outside the active Barua Sagar delivery boundary.")
         }
 
-        val shopId = currentCart.first().storeId
         val rpcReq = PlaceLocalOrderRpcRequest(
-            idempotencyKey = idempotencyKey,
-            shopId = shopId,
             items = currentCart.map { PlaceLocalOrderItemParam(productId = it.productId, quantity = it.quantity) },
             customerName = cleanName,
             customerPhone = cleanPhone,
-            houseNumber = address.houseNumber,
-            street = address.street,
-            landmark = address.landmark,
-            pinCode = address.pinCode,
+            address = address.fullAddress,
             deliveryLat = address.latitude,
             deliveryLng = address.longitude
         )
@@ -296,14 +300,21 @@ class BwrCartRepository(
         return when (res) {
             is ApiResult.Success -> {
                 cartDao.clearCart()
-                ApiResult.Success(res.data.toDomain())
+                readConfirmedOrder(res.data.toString())
             }
             is ApiResult.Error -> res
         }
     }
 
+    private suspend fun readConfirmedOrder(id: String): ApiResult<Order> {
+        val current = fetchSingleOrder(id)
+        val order = (current as? ApiResult.Success)?.data
+        return if (order != null) ApiResult.Success(order)
+        else ApiResult.Error("Order #$id was recorded. Refresh Orders to see its status.")
+    }
+
     suspend fun cancelOrderOnServer(orderId: String): ApiResult<Order> {
-        val res = gateway.authorizedCall { bearer ->
+        val res = gateway.command { bearer ->
             gateway.api!!.rpcCancelCustomerOrder(
                 apiKey = gateway.config.supabaseAnonKey,
                 bearer = bearer,
@@ -311,13 +322,13 @@ class BwrCartRepository(
             )
         }
         return when (res) {
-            is ApiResult.Success -> ApiResult.Success(res.data.toDomain())
+            is ApiResult.Success -> readConfirmedOrder(orderId)
             is ApiResult.Error -> res
         }
     }
 
     suspend fun submitOrderReviewOnServer(orderId: String, stars: Int, comment: String): ApiResult<Unit> {
-        val res = gateway.authorizedCall { bearer ->
+        val res = gateway.command { bearer ->
             gateway.api!!.rpcReviewOrder(
                 apiKey = gateway.config.supabaseAnonKey,
                 bearer = bearer,
@@ -459,12 +470,13 @@ class BwrCartRepository(
                 apiKey = gateway.config.supabaseAnonKey,
                 bearer = bearer,
                 idFilter = "eq.${current.userId}",
-                updates = mapOf("full_name" to fullName.trim(), "phone" to phone.trim())
+                updates = mapOf("name" to fullName.trim(), "phone" to phone.trim())
             )
         }
         return when (res) {
             is ApiResult.Success -> {
-                gateway.sessionStorage.saveSession(current.copy(fullName = fullName.trim(), phone = phone.trim()))
+                val saved = res.data.singleOrNull() ?: return ApiResult.Error("Profile was not updated.")
+                gateway.updateProfile(current.userId, saved, current.email)
                 ApiResult.Success(Unit)
             }
             is ApiResult.Error -> res
@@ -496,15 +508,15 @@ class BwrCartRepository(
             serviceTab = tab,
             primaryCategory = cat,
             tags = listOfNotNull(cat.title, description.takeIf { it.isNotBlank() }?.take(36)),
-            locality = locality.ifBlank { address },
+            locality = address.ifBlank { locality },
             address = address,
             contactPhone = contactPhone,
             isOpen = isOpen,
             isPureVeg = isPureVeg,
             availabilityLabel = if (isOpen) "Open" else "Closed",
             coverImageRes = fallbackCover,
-            remoteCoverUrl = gateway.config.storagePublicUrl("shop-images", coverUrl),
-            remoteLogoUrl = gateway.config.storagePublicUrl("shop-images", logoUrl),
+            remoteCoverUrl = gateway.config.storagePublicUrl("product-images", coverUrl),
+            remoteLogoUrl = gateway.config.storagePublicUrl("product-images", logoUrl),
             latitude = latitude,
             longitude = longitude
         )
@@ -536,9 +548,10 @@ class BwrCartRepository(
 
     private fun OrderDto.toDomain(ratingStars: Int? = null, reviewComment: String? = null): Order {
         val createdMillis = GeoUtils.parseIsoMillis(createdAt) ?: System.currentTimeMillis()
+        val pickup = items.firstOrNull()?.let { pickupByProduct[it.productId] }
         return Order(
             id = id,
-            storeId = shopId,
+            storeId = shopId.ifBlank { pickup?.id.orEmpty() },
             storeName = shopName,
             items = items.map {
                 OrderItemSnapshot(
@@ -555,8 +568,8 @@ class BwrCartRepository(
             addressSummary = deliveryAddress,
             deliveryLat = deliveryLat,
             deliveryLng = deliveryLng,
-            storeLat = shopLat,
-            storeLng = shopLng,
+            storeLat = pickup?.latitude ?: shopLat,
+            storeLng = pickup?.longitude ?: shopLng,
             customerName = customerName,
             customerPhone = customerPhone,
             paymentMethod = paymentMethod,

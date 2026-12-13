@@ -214,7 +214,7 @@ fun PartnerApp(viewModel: PartnerViewModel) {
                     isAdvancing = uiState.isAdvancingOrder,
                     completedOrder = uiState.completedDeliveryCelebration,
                     onBack = { navController.popBackStack() },
-                    onAdvanceStatus = { id, next -> viewModel.advanceActiveOrder(id, next) },
+                    onAdvanceStatus = { id, next, code -> viewModel.advanceActiveOrder(id, next, code) },
                     onDoneAfterCompletion = {
                         viewModel.dismissCompletedCelebration()
                         navController.navigate(PartnerRoutes.HOME) {

@@ -180,6 +180,7 @@ fun AdminApp(viewModel: AdminViewModel) {
                     uiState = uiState,
                     onToggleOrderSound = viewModel::toggleNewOrderSound,
                     onAssignRiderFallback = viewModel::assignRiderFallback,
+                    onAdvance = viewModel::advanceOrder,
                     onCancelOrder = viewModel::cancelOrderAdmin,
                     bottomContentPadding = innerPadding.calculateBottomPadding()
                 )

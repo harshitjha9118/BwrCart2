@@ -69,7 +69,7 @@ fun ActiveDeliveryFlowScreen(
     isAdvancing: Boolean,
     completedOrder: OrderDto?,
     onBack: () -> Unit,
-    onAdvanceStatus: (String, String) -> Unit,
+    onAdvanceStatus: (String, String, String) -> Unit,
     onDoneAfterCompletion: () -> Unit
 ) {
     if (completedOrder != null) {
@@ -101,8 +101,7 @@ fun ActiveDeliveryFlowScreen(
             riderLng = riderLng,
             isAdvancing = isAdvancing,
             onBack = onBack,
-            onConfirmArrival = { onAdvanceStatus(order.id, "arrived_shop") },
-            onConfirmPickup = { onAdvanceStatus(order.id, "picked_up") }
+            onConfirmPickup = { onAdvanceStatus(order.id, "picked_up", "") }
         )
     } else {
         DeliveryStageScreen(
@@ -111,7 +110,7 @@ fun ActiveDeliveryFlowScreen(
             riderLng = riderLng,
             isAdvancing = isAdvancing,
             onBack = onBack,
-            onConfirmDelivered = { onAdvanceStatus(order.id, "delivered") }
+            onConfirmDelivered = { onAdvanceStatus(order.id, "delivered", it) }
         )
     }
 }
@@ -123,11 +122,9 @@ private fun PickupStageScreen(
     riderLng: Double?,
     isAdvancing: Boolean,
     onBack: () -> Unit,
-    onConfirmArrival: () -> Unit,
     onConfirmPickup: () -> Unit
 ) {
     val context = LocalContext.current
-    val hasArrived = order.status.equals("arrived_shop", ignoreCase = true)
 
     val markers = remember(order, riderLat, riderLng) {
         buildList {
@@ -189,7 +186,7 @@ private fun PickupStageScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
             modifier = Modifier.weight(1f)
         ) {
-            item(key = "pickup_map") {
+            if (order.hasPickup) item(key = "pickup_map") {
                 OsmMapView(
                     centerLat = order.shopLat,
                     centerLng = order.shopLng,
@@ -220,7 +217,9 @@ private fun PickupStageScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                             Button(
                                 onClick = {
-                                    val uri = Uri.parse("google.navigation:q=${order.shopLat},${order.shopLng}")
+                                    val destination = if (order.hasPickup) "${order.shopLat},${order.shopLng}"
+                                        else Uri.encode(order.shopName + ", " + order.shopAddress)
+                                    val uri = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$destination")
                                     val intent = Intent(Intent.ACTION_VIEW, uri)
                                     runCatching { context.startActivity(intent) }
                                 },
@@ -282,23 +281,13 @@ private fun PickupStageScreen(
                     .navigationBarsPadding()
                     .padding(16.dp)
             ) {
-                if (!hasArrived) {
-                    SwipeConfirmSlider(
-                        label = "Swipe to Confirm Arrival at Shop",
-                        trackColor = CoreColors.Red,
-                        isLoading = isAdvancing,
-                        onConfirmed = onConfirmArrival,
-                        testTagName = "swipe_arrived_shop"
-                    )
-                } else {
-                    SwipeConfirmSlider(
-                        label = "Swipe to Confirm Pickup",
-                        trackColor = CoreColors.Green,
-                        isLoading = isAdvancing,
-                        onConfirmed = onConfirmPickup,
-                        testTagName = "swipe_confirm_pickup"
-                    )
-                }
+                SwipeConfirmSlider(
+                    label = "Swipe to confirm pickup",
+                    trackColor = CoreColors.Green,
+                    isLoading = isAdvancing,
+                    onConfirmed = onConfirmPickup,
+                    testTagName = "swipe_confirm_pickup"
+                )
             }
         }
     }
@@ -311,8 +300,9 @@ private fun DeliveryStageScreen(
     riderLng: Double?,
     isAdvancing: Boolean,
     onBack: () -> Unit,
-    onConfirmDelivered: () -> Unit
+    onConfirmDelivered: (String) -> Unit
 ) {
+    val code = remember(order.id) { androidx.compose.runtime.mutableStateOf("") }
     val context = LocalContext.current
 
     val markers = remember(order, riderLat, riderLng) {
@@ -444,7 +434,9 @@ private fun DeliveryStageScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                             Button(
                                 onClick = {
-                                    val uri = Uri.parse("google.navigation:q=${order.deliveryLat},${order.deliveryLng}")
+                                    val destination = if (order.hasDrop) "${order.deliveryLat},${order.deliveryLng}"
+                                        else Uri.encode(order.deliveryAddress)
+                                    val uri = Uri.parse("https://www.google.com/maps/dir/?api=1&destination=$destination")
                                     val intent = Intent(Intent.ACTION_VIEW, uri)
                                     runCatching { context.startActivity(intent) }
                                 },
@@ -475,19 +467,26 @@ private fun DeliveryStageScreen(
             }
         }
 
-        // Swipe to Confirm Delivery — NO delivery OTP, anti-duplicate submission lock
+
         Surface(color = MaterialTheme.colorScheme.surface, shadowElevation = 8.dp) {
-            Box(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
                     .padding(16.dp)
             ) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = code.value,
+                    onValueChange = { code.value = it.filter(Char::isDigit).take(6) },
+                    label = { Text("Delivery code, if shown to customer") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                )
                 SwipeConfirmSlider(
                     label = "Swipe to Confirm Delivery (₹${order.totalInr} COD)",
                     trackColor = CoreColors.Green,
                     isLoading = isAdvancing,
-                    onConfirmed = onConfirmDelivered,
+                    onConfirmed = { onConfirmDelivered(code.value) },
                     testTagName = "swipe_confirm_delivered"
                 )
             }

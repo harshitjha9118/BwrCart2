@@ -8,6 +8,10 @@ import `in`.bwrcart.core.model.AuthSession
 import `in`.bwrcart.core.model.UserRole
 import `in`.bwrcart.core.security.SecureSessionStorage
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
+import okhttp3.ResponseBody
+import okhttp3.ResponseBody.Companion.toResponseBody
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import okhttp3.MediaType.Companion.toMediaType
@@ -70,8 +74,8 @@ class SupabaseGateway(
         if (!cleanEmail.contains("@") || !cleanEmail.contains(".")) {
             return ApiResult.Error("Enter a valid email address.")
         }
-        if (password.length < 6) {
-            return ApiResult.Error("Password must be at least 6 characters.")
+        if (password.isEmpty()) {
+            return ApiResult.Error("Enter your password.")
         }
 
         val service = api ?: return ApiResult.Error("Backend client unavailable.")
@@ -140,8 +144,7 @@ class SupabaseGateway(
                 accessToken = accessToken,
                 refreshToken = refreshToken
             )
-            sessionStorage.saveSession(session)
-            runCatching { registerStoredPushTokenIfAvailable(session) }
+            persistLogin(session)
             ApiResult.Success(session)
         }.getOrElse {
             if (it is kotlinx.coroutines.CancellationException) throw it
@@ -152,6 +155,14 @@ class SupabaseGateway(
             })
         }
     }
+
+    private suspend fun persistLogin(session: AuthSession) {
+        refreshMutex.withLock { sessionStorage.saveSession(session) }
+        // Optional push setup must never block login or change its outcome.
+        pushScope.launch { registerStoredPushTokenIfAvailable(session) }
+    }
+
+    private val pushScope = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO)
 
     suspend fun signUpCustomer(
         fullName: String,
@@ -175,7 +186,7 @@ class SupabaseGateway(
                 body = AuthSignUpRequest(
                     email = cleanEmail,
                     password = password,
-                    data = mapOf("full_name" to cleanName, "phone" to cleanPhone, "role" to "customer")
+                    data = mapOf("name" to cleanName, "full_name" to cleanName, "phone" to cleanPhone, "role" to "customer")
                 )
             )
             if (!resp.isSuccessful) {
@@ -199,10 +210,11 @@ class SupabaseGateway(
                 accessToken = accessToken,
                 refreshToken = body?.refreshToken.orEmpty()
             )
-            sessionStorage.saveSession(session)
-            registerStoredPushTokenIfAvailable(session)
+            persistLogin(session)
             ApiResult.Success(session)
         }.getOrElse {
+            if (it is CancellationException) throw it
+            if (it is com.squareup.moshi.JsonDataException) return ApiResult.Error("Unexpected server response. Please refresh.")
             ApiResult.Error("Network error while creating account.")
         }
     }
@@ -222,6 +234,8 @@ class SupabaseGateway(
                 ApiResult.Error(parseError(resp, "Could not send password reset email."), resp.code())
             }
         }.getOrElse {
+            if (it is CancellationException) throw it
+            if (it is com.squareup.moshi.JsonDataException) return ApiResult.Error("Unexpected server response. Please refresh.")
             ApiResult.Error("Network error while requesting password reset.")
         }
     }
@@ -251,16 +265,8 @@ class SupabaseGateway(
                             isAuthError = true
                         )
                     } else {
-                        val refreshed = sessionStorage.currentSession().copy(
-                            role = requiredRole,
-                            fullName = profile.fullName,
-                            email = profile.email ?: current.email,
-                            phone = profile.phone.orEmpty(),
-                            avatarUrl = profile.avatarUrl,
-                            vehicleInfo = profile.vehicleInfo.orEmpty(),
-                            isActive = profile.isActive
-                        )
-                        sessionStorage.saveSession(refreshed)
+                        val refreshed = updateProfile(current.userId, profile, current.email)
+                            ?: return ApiResult.Error("Session changed.", isAuthError = true)
                         ApiResult.Success(refreshed)
                     }
                 }
@@ -269,7 +275,17 @@ class SupabaseGateway(
         }
     }
 
-    suspend fun signOutAndCleanup() {
+    suspend fun updateProfile(userId: String, profile: `in`.bwrcart.core.model.ProfileDto, email: String): AuthSession? =
+        refreshMutex.withLock {
+            val latest = sessionStorage.currentSession()
+            if (latest.userId != userId || !latest.isAuthenticated) return@withLock null
+            latest.copy(
+                fullName = profile.fullName, phone = profile.phone.orEmpty(),
+                email = profile.email ?: email, avatarUrl = profile.avatarUrl, vehicleInfo = profile.vehicleInfo.orEmpty()
+            ).also { sessionStorage.saveSession(it) }
+        }
+
+    suspend fun signOutAndCleanup() = refreshMutex.withLock {
         val current = sessionStorage.currentSession()
         val fcmToken = sessionStorage.fcmTokenFlow.first()
         val service = api
@@ -279,7 +295,7 @@ class SupabaseGateway(
                     service.rpcUnregisterPushToken(
                         apiKey = config.supabaseAnonKey,
                         bearer = "Bearer ${current.accessToken}",
-                        payload = UnregisterPushTokenRpcRequest(fcmToken)
+                        payload = PushTokenRpcRequest(fcmToken)
                     )
                 }
             }
@@ -300,14 +316,14 @@ class SupabaseGateway(
 
     private suspend fun registerStoredPushTokenIfAvailable(session: AuthSession, overrideToken: String? = null) {
         val token = overrideToken ?: sessionStorage.fcmTokenFlow.first() ?: return
-        val role = session.role?.dbValue ?: return
+        if (!session.isAuthenticated) return
         val service = api ?: return
         if (!config.isConfigured || session.accessToken.isBlank()) return
-        runCatching {
+        command { bearer ->
             service.rpcRegisterPushToken(
                 apiKey = config.supabaseAnonKey,
-                bearer = "Bearer ${session.accessToken}",
-                payload = RegisterPushTokenRpcRequest(fcmToken = token, appRole = role)
+                bearer = bearer,
+                payload = PushTokenRpcRequest(token)
             )
         }
     }
@@ -342,8 +358,8 @@ class SupabaseGateway(
     suspend fun <T> publicCall(block: suspend (SupabaseEcosystemApi, String?) -> Response<T>): ApiResult<T> {
         ensureConfiguredError()?.let { return it }
         val service = api ?: return ApiResult.Error("Backend unavailable.")
-        val token = sessionStorage.currentSession().accessToken
-        val bearer = token.takeIf { it.isNotBlank() }?.let { "Bearer $it" }
+        // Public catalog and boundary requests must also work while a JWT is expired.
+        val bearer: String? = null
         return runCatching {
             val resp = block(service, bearer)
             if (resp.isSuccessful) {
@@ -354,9 +370,24 @@ class SupabaseGateway(
                 ApiResult.Error(parseError(resp, "Server request failed (${resp.code()})."), resp.code())
             }
         }.getOrElse {
+            if (it is CancellationException) throw it
+            if (it is com.squareup.moshi.JsonDataException) return ApiResult.Error("Unexpected server response. Please refresh.")
             ApiResult.Error("Network error. Please verify your internet connection.")
         }
     }
+
+    // PostgREST returns 204 for void functions. Some deployments return a boolean.
+    suspend fun command(block: suspend (String) -> Response<ResponseBody>): ApiResult<Unit> =
+        authorizedCall { bearer ->
+            val response = block(bearer)
+            if (!response.isSuccessful) {
+                Response.error<Unit>(response.code(), response.errorBody()!!)
+            } else {
+                val ack = response.body()?.use { it.string().trim() }
+                if (ack == "false") Response.error<Unit>(409, "Rejected".toResponseBody())
+                else Response.success(Unit)
+            }
+        }
 
     suspend fun <T> authorizedCall(block: suspend (String) -> Response<T>): ApiResult<T> {
         ensureConfiguredError()?.let { return it }
@@ -385,13 +416,16 @@ class SupabaseGateway(
                 )
             }
         }.getOrElse {
+            if (it is CancellationException) throw it
+            if (it is com.squareup.moshi.JsonDataException) return ApiResult.Error("Unexpected server response. Please refresh.")
             ApiResult.Error("Network error while communicating with BwrCart backend.")
         }
     }
 
     private suspend fun refreshAccessTokenLocked(current: AuthSession): String? = refreshMutex.withLock {
         val latest = sessionStorage.currentSession()
-        if (latest.accessToken.isNotBlank() && latest.accessToken != current.accessToken) {
+        if (latest.userId != current.userId || !latest.isAuthenticated) return null
+        if (latest.accessToken != current.accessToken) {
             return latest.accessToken
         }
         val service = api ?: return null
@@ -401,7 +435,10 @@ class SupabaseGateway(
                 body = AuthRefreshRequest(latest.refreshToken)
             )
         }.getOrNull() ?: return null
-        if (!resp.isSuccessful) return null
+        if (!resp.isSuccessful) {
+            if (resp.code() in setOf(400, 401)) sessionStorage.clearSession()
+            return null
+        }
         val body = resp.body() ?: return null
         val newAccess = body.accessToken.orEmpty()
         val newRefresh = body.refreshToken.orEmpty().ifBlank { latest.refreshToken }

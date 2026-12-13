@@ -174,7 +174,7 @@ fun BwrCartApp(
 
     fun navigateToTab(route: String) {
         navController.navigate(route) {
-            popUpTo(navController.graph.findStartDestination().id) {
+            popUpTo(Routes.EXPLORE) {
                 saveState = true
             }
             launchSingleTop = true
@@ -380,7 +380,6 @@ fun BwrCartApp(
                         onAddMoreFromStore = { storeId -> navController.navigate(Routes.storeDetail(storeId)) },
                         onBrowseExplore = { navigateToTab(Routes.EXPLORE) },
                         onProceedToCheckout = {
-                            viewModel.refreshCheckoutSessionKey()
                             navController.navigate(Routes.CHECKOUT)
                         },
                         bottomContentPadding = innerPadding.calculateBottomPadding()
@@ -396,7 +395,7 @@ fun BwrCartApp(
                         storefrontConfig = storefrontConfig,
                         isSubmitting = isSubmittingOrder,
                         onBack = { navController.popBackStack() },
-                        onOpenAuth = { navController.navigate(Routes.AUTH) },
+                        onOpenAuth = { navController.navigate(Routes.AUTH) { launchSingleTop = true } },
                         onChangeAddress = { navController.navigate(Routes.LOCATION) },
                         onSubmitOrder = viewModel::submitOrder,
                         onTrackOrder = { orderId ->
@@ -417,7 +416,7 @@ fun BwrCartApp(
                         orders = orders,
                         isLoggedIn = userSession.isLoggedIn,
                         onRefreshOrders = viewModel::refreshOrders,
-                        onOpenAuth = { navController.navigate(Routes.AUTH) },
+                        onOpenAuth = { navController.navigate(Routes.AUTH) { launchSingleTop = true } },
                         onTrackOrder = { orderId -> navController.navigate(Routes.orderTracking(orderId)) },
                         onReorder = { order ->
                             viewModel.reorder(order) {
@@ -440,7 +439,8 @@ fun BwrCartApp(
                     OrderTrackingScreen(
                         orderId = orderId,
                         order = currentOrder,
-                        liveRider = trackedRider,
+                        liveRider = trackedRider.takeIf { trackedOrder?.id == orderId },
+                        deliveryCode = viewModel.deliveryCode.collectAsStateWithLifecycle().value.takeIf { trackedOrder?.id == orderId },
                         boundaryPolygon = storefrontConfig.boundaryPolygon,
                         onBack = { navController.popBackStack() },
                         onPollTracking = viewModel::pollTrackedOrderOnce,
@@ -460,7 +460,7 @@ fun BwrCartApp(
                         notificationPrefs = notificationPrefs,
                         savedAddressCount = savedAddresses.size,
                         orderCount = orders.size,
-                        onOpenAuth = { navController.navigate(Routes.AUTH) },
+                        onOpenAuth = { navController.navigate(Routes.AUTH) { launchSingleTop = true } },
                         onUpdateProfile = viewModel::updateProfile,
                         onOpenAddresses = { navController.navigate(Routes.LOCATION) },
                         onOpenOrders = { navigateToTab(Routes.ORDERS) },

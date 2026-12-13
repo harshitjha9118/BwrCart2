@@ -18,6 +18,7 @@ class IncomingOrderAlertManager(private val context: Context) {
     private var activeRingtone: Ringtone? = null
     private var isAlerting: Boolean = false
 
+    @Synchronized
     fun startRepeatingAlert() {
         if (isAlerting) return
         isAlerting = true
@@ -54,6 +55,7 @@ class IncomingOrderAlertManager(private val context: Context) {
         }
     }
 
+    @Synchronized
     fun stopAlertImmediately() {
         isAlerting = false
         runCatching { activeRingtone?.stop() }

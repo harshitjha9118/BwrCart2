@@ -187,9 +187,9 @@ fun AdminCatalogScreen(
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     CoreStatusBadge(
-                                        text = if (shop.isOpen) "OPEN" else "CLOSED",
-                                        background = if (shop.isOpen) CoreColors.GreenSoft else CoreColors.RedSoft,
-                                        foreground = if (shop.isOpen) CoreColors.Green else CoreColors.Red
+                                        text = if (shop.isActive) "OPEN" else "CLOSED",
+                                        background = if (shop.isActive) CoreColors.GreenSoft else CoreColors.RedSoft,
+                                        foreground = if (shop.isActive) CoreColors.Green else CoreColors.Red
                                     )
                                     CoreStatusBadge(
                                         text = if (shop.isActive) "ACTIVE" else "DEACTIVATED",
@@ -198,7 +198,7 @@ fun AdminCatalogScreen(
                                     )
                                     Spacer(modifier = Modifier.weight(1f))
                                     TextButton(onClick = { onToggleShopOpen(shop) }) {
-                                        Text(if (shop.isOpen) "Close" else "Open", color = CoreColors.Red)
+                                        Text(if (shop.isActive) "Close" else "Open", color = CoreColors.Red)
                                     }
                                     TextButton(onClick = { onToggleShopActive(shop) }) {
                                         Text(if (shop.isActive) "Deactivate" else "Activate")
@@ -282,14 +282,14 @@ fun AdminCatalogScreen(
         val target = editingShop
         val context = LocalContext.current
         var name by remember(target?.id) { mutableStateOf(target?.name ?: "") }
-        var serviceTab by remember(target?.id) { mutableStateOf(target?.serviceTab ?: "FOOD") }
-        var category by remember(target?.id) { mutableStateOf(target?.category ?: "restaurants") }
+        var serviceTab by remember(target?.id) { mutableStateOf(if (target?.category in listOf("grocery", "stationery", "daily_needs")) "GROCERY" else "FOOD") }
+        var category by remember(target?.id) { mutableStateOf(target?.category ?: "food") }
         var description by remember(target?.id) { mutableStateOf(target?.description ?: "") }
         var phone by remember(target?.id) { mutableStateOf(target?.contactPhone ?: "") }
         var address by remember(target?.id) { mutableStateOf(target?.address ?: "") }
         var locality by remember(target?.id) { mutableStateOf(target?.locality ?: "Barua Sagar") }
-        var lat by remember(target?.id) { mutableDoubleStateOf(target?.latitude ?: GeoUtils.BARUA_SAGAR_LAT) }
-        var lng by remember(target?.id) { mutableDoubleStateOf(target?.longitude ?: GeoUtils.BARUA_SAGAR_LNG) }
+        var lat by remember(target?.id) { mutableDoubleStateOf(target?.latitude ?: Double.NaN) }
+        var lng by remember(target?.id) { mutableDoubleStateOf(target?.longitude ?: Double.NaN) }
         var isPureVeg by remember(target?.id) { mutableStateOf(target?.isPureVeg ?: true) }
         var coverBytes by remember(target?.id) { mutableStateOf<ByteArray?>(null) }
 
@@ -312,16 +312,14 @@ fun AdminCatalogScreen(
                 Text(if (target == null) "Add Shop" else "Edit Shop", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold))
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Shop Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    FilterChip(selected = serviceTab == "FOOD", onClick = { serviceTab = "FOOD"; category = "restaurants" }, label = { Text("Food") })
+                    FilterChip(selected = serviceTab == "FOOD", onClick = { serviceTab = "FOOD"; category = "food" }, label = { Text("Food") })
                     FilterChip(selected = serviceTab == "GROCERY", onClick = { serviceTab = "GROCERY"; category = "grocery" }, label = { Text("Grocery") })
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val cats = if (serviceTab == "FOOD") listOf("restaurants", "sweets", "snacks") else listOf("grocery", "stationery", "daily_needs")
+                    val cats = if (serviceTab == "FOOD") listOf("food", "sweets", "snacks") else listOf("grocery", "stationery", "daily_needs")
                     cats.forEach { c -> FilterChip(selected = category == c, onClick = { category = c }, label = { Text(c) }) }
                 }
-                OutlinedTextField(value = phone, onValueChange = { phone = it.filter(Char::isDigit).take(10) }, label = { Text("Shop Contact Phone") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = address, onValueChange = { address = it }, label = { Text("Shop Pickup Address *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Description") }, modifier = Modifier.fillMaxWidth())
 
                 OutlinedButton(
                     onClick = { coverPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
@@ -334,8 +332,8 @@ fun AdminCatalogScreen(
 
                 Text("Tap map to set exact shop pickup pin", style = MaterialTheme.typography.labelMedium)
                 OsmMapView(
-                    centerLat = lat,
-                    centerLng = lng,
+                    centerLat = lat.takeIf { it.isFinite() } ?: GeoUtils.BARUA_SAGAR_LAT,
+                    centerLng = lng.takeIf { it.isFinite() } ?: GeoUtils.BARUA_SAGAR_LNG,
                     zoomLevel = 15.0,
                     markers = listOf(OsmMapMarker("shop_pin", lat, lng, name.ifBlank { "Shop Pin" }, style = OsmPinStyle.SHOP)),
                     onMapTap = { tappedLat, tappedLng -> lat = tappedLat; lng = tappedLng },
@@ -405,7 +403,6 @@ fun AdminCatalogScreen(
                 OutlinedTextField(value = priceText, onValueChange = { priceText = it.filter(Char::isDigit) }, label = { Text("Price (INR) *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = category, onValueChange = { category = it }, label = { Text("Menu Section / Category") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = packInfo, onValueChange = { packInfo = it }, label = { Text("Pack Size (e.g. 500g, 1 plate)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = description, onValueChange = { description = it }, label = { Text("Description") }, modifier = Modifier.fillMaxWidth())
 
                 OutlinedButton(
                     onClick = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },

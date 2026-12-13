@@ -49,7 +49,7 @@ class RiderLocationService : Service() {
     @Volatile private var latestLocation: Location? = null
     private var heartbeat: Job? = null
     private var dispatchJob: Job? = null
-    private val alertedOrders = mutableSetOf<String>()
+
 
     override fun onCreate() {
         super.onCreate()
@@ -62,6 +62,10 @@ class RiderLocationService : Service() {
             return START_NOT_STICKY
         }
 
+        if (!(application as PartnerApplication).locationHelper.hasLocationPermission()) {
+            stopTrackingAndService()
+            return START_NOT_STICKY
+        }
         val notification = buildTrackingNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             startForeground(
@@ -73,6 +77,7 @@ class RiderLocationService : Service() {
             startForeground(NOTIFICATION_ID, notification)
         }
 
+        running = true
         startRealLocationUpdates()
         return START_STICKY
     }
@@ -108,20 +113,19 @@ class RiderLocationService : Service() {
             while (true) {
                 val session = app.repository.sessionFlow.first()
                 if (!session.isAuthenticated) break
-                val result = app.repository.syncPartnerDashboard(session.userId, true)
+                val result = app.repository.pendingOffers(session.userId)
                 if (result is ApiResult.Success) {
-                    val snap = result.data
-                    val offers = if (snap.riderLive?.isOnline == true) snap.availableOffers else emptyList()
+                    val offers = result.data
                     val now = SystemClock.elapsedRealtime()
                     if (ringingId != null && (now >= ringUntil || offers.none { it.id == ringingId })) {
+                        androidx.core.app.NotificationManagerCompat.from(this@RiderLocationService).cancel(ringingId.hashCode())
                         app.alertManager.stopAlertImmediately()
                         ringingId = null
                     }
-                    val offer = offers.firstOrNull { it.id !in alertedOrders }
+                    val offer = offers.firstOrNull()
                     if (ringingId == null && offer != null) {
-                        alertedOrders.add(offer.id)
                         ringingId = offer.id
-                        ringUntil = now + snap.settings.requestExpirySeconds.coerceIn(15, 120) * 1000L
+                        ringUntil = now + 30_000L
                         app.alertManager.startRepeatingAlert()
                         PartnerNotificationHelper.showDispatchNotification(this@RiderLocationService, offer.id, "New delivery request", "Open BwrCart Partner to accept or reject")
                     }
@@ -133,13 +137,14 @@ class RiderLocationService : Service() {
                 delay(5_000L)
             }
             app.alertManager.stopAlertImmediately()
+            stopSelf()
         }
         heartbeat = serviceScope.launch {
             val app = application as? PartnerApplication ?: return@launch
             while (true) {
                 val loc = latestLocation
                 if (loc != null && SystemClock.elapsedRealtimeNanos() - loc.elapsedRealtimeNanos < 60_000_000_000L) {
-                    app.repository.reportRiderStatus(true, loc.latitude, loc.longitude, loc.accuracy, null)
+                    app.repository.reportRiderStatus(true, loc.latitude, loc.longitude)
                 }
                 delay(15_000L)
             }
@@ -188,6 +193,7 @@ class RiderLocationService : Service() {
     override fun onDestroy() {
         locationCallback?.let { fusedClient.removeLocationUpdates(it) }
         (application as? PartnerApplication)?.alertManager?.stopAlertImmediately()
+        running = false
         serviceScope.cancel()
         super.onDestroy()
     }
@@ -195,6 +201,8 @@ class RiderLocationService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     companion object {
+        @Volatile var running = false
+            private set
         private const val NOTIFICATION_ID = 7001
         private const val ACTION_START = "in.bwrcart.partner.ACTION_START_GPS"
         private const val ACTION_STOP = "in.bwrcart.partner.ACTION_STOP_GPS"
