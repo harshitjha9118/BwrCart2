@@ -26,34 +26,33 @@ class StorefrontDeviceTest {
         for (index in 0 until node.childCount) node.getChild(index)?.let { yieldAll(nodes(it)) }
     }
 
-    private fun find(label: String, scroll: Boolean = false): AccessibilityNodeInfo {
+    private fun find(label: String, matches: (String) -> Boolean = { it == label }): Rect {
         val end = SystemClock.elapsedRealtime() + 45_000
         var visible = listOf<String>()
         while (SystemClock.elapsedRealtime() < end) {
-            val elements = ui.rootInActiveWindow?.let { nodes(it).filter { n -> n.isVisibleToUser }.toList() }.orEmpty()
-            visible = elements.flatMap { listOfNotNull(it.text?.toString(), it.contentDescription?.toString()) }
-            val element = elements.firstOrNull { it.text?.toString() == label || it.contentDescription?.toString() == label }
-            if (element != null) {
-                val rect = Rect()
-                element.getBoundsInScreen(rect)
-                if (!rect.isEmpty && (!scroll || rect.bottom < 1570)) return element
+            val root = ui.rootInActiveWindow
+            if (root != null) {
+                val elements = nodes(root).filter { it.isVisibleToUser }.toList()
+                visible = elements.flatMap { listOfNotNull(it.text?.toString(), it.contentDescription?.toString()) }
+                val window = Rect().also { root.getBoundsInScreen(it) }
+                for (element in elements) {
+                    if (!matches(element.text?.toString().orEmpty()) &&
+                        !matches(element.contentDescription?.toString().orEmpty())) continue
+                    val bounds = Rect().also { element.getBoundsInScreen(it) }
+                    if (!bounds.isEmpty && window.contains(bounds.centerX(), bounds.centerY())) return bounds
+                }
             }
-            if (scroll && visible.any { it == "Explore" || it == "Search filters" }) {
-                shell("input swipe 540 1430 540 1010 650")
-            }
-            SystemClock.sleep(600)
+            SystemClock.sleep(500)
         }
         error("Missing $label. Visible labels $visible")
     }
 
-    private fun tap(label: String, scroll: Boolean = false) {
-        val node = find(label, scroll)
-        val action = generateSequence(node) { it.parent }.firstOrNull { it.isClickable }
-        check(action != null && action.performAction(AccessibilityNodeInfo.ACTION_CLICK)) {
-            "Could not activate $label"
-        }
-        SystemClock.sleep(1100)
+    private fun tap(bounds: Rect) {
+        shell("input tap ${bounds.centerX()} ${bounds.centerY()}")
+        SystemClock.sleep(1200)
     }
+
+    private fun tap(label: String) = tap(find(label))
 
     private fun back() {
         shell("input keyevent BACK")
@@ -73,16 +72,20 @@ class StorefrontDeviceTest {
             launch("in.bwrcart.app.admin/in.bwrcart.admin.AdminMainActivity", "Admin Sign In", "Admin")
             launch("in.bwrcart.app.customer/com.example.MainActivity", "Where should we deliver?", "Customer")
             back()
-            find("Search filters")
+            find("Explore the menu")
+            capture("Home")
             tap("Search filters")
             find("Find food & groceries")
+            tap("Lowest price")
+            // A priced row has at least one available product. Do not hardcode
+            // a production shop name, menu item, price, or scroll distance.
+            val row = find("priced search result") { it.startsWith("₹") }
             capture("Search")
-            back()
-            find("Explore the menu", scroll = true)
-            capture("Home")
-            find("ADD", scroll = true)
+            tap(row)
+            find("Search menu")
+            find("ADD")
             capture("Menu")
-            tap("ADD", scroll = true)
+            tap("ADD")
             tap("View Cart")
             find("Your Cart")
             capture("Cart")

@@ -151,7 +151,7 @@ fun PartnerLoginScreen(
                     style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold)
                 )
                 Text(
-                    text = "Authorized Barua Sagar Delivery Riders",
+                    text = "Deliveries in Barua Sagar",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -178,7 +178,7 @@ fun PartnerLoginScreen(
                     text = if (forgotMode) {
                         "Enter your admin-registered rider email to receive a password reset link."
                     } else {
-                        "Sign in with credentials issued by BwrCart Admin. Role and active status are verified on every session."
+                        "Use the email and password from your BwrCart team."
                     },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -237,7 +237,7 @@ fun PartnerLoginScreen(
                         CircularProgressIndicator(color = CoreColors.White, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
                     } else {
                         Text(
-                            text = if (forgotMode) "Send Reset Link" else "Sign In to Partner App",
+                            text = if (forgotMode) "Send Reset Link" else "Sign In",
                             style = MaterialTheme.typography.labelLarge
                         )
                     }
@@ -270,7 +270,7 @@ fun PartnerLoginScreen(
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
                     text = if (isConfigured) {
-                        "No public signup. Rider accounts are provisioned and managed exclusively via BwrCart Admin."
+                        "New rider? Ask your BwrCart admin to set up your account."
                     } else {
                         "Configure SUPABASE_ANON_KEY in Secrets to authenticate against BwrCart Supabase."
                     },

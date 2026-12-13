@@ -11,7 +11,7 @@ Main builds can use the existing release keystore through GitHub Actions secrets
 ## What the checks cover
 
 - Android unit tests include session refresh and role handling with intercepted HTTP responses, plus a Room address edit and reopen test.
-- The delivery job runs the earlier [BwrCart database scripts](https://github.com/harshitjha9118/BwrCart/tree/9c84bf4c3de107d8e2a2395403b4550f66d3654a/database) inside disposable PostgreSQL with fixture identities and base tables. It exercises delivery boundaries, order placement, rider availability and refusals, competing claims, assignment, pickup, tracking, confirmation, settlement and push token ownership. It also type-checks both server functions.
+- The delivery job runs the earlier [BwrCart database scripts](https://github.com/harshitjha9118/BwrCart/tree/9c84bf4c3de107d8e2a2395403b4550f66d3654a/database) inside disposable PostgreSQL with fixture identities and base tables. It exercises delivery boundaries, order placement, rider availability and refusals, competing claims, assignment, pickup, tracking, confirmation, settlement and push token ownership. It also type-checks the server functions and runs their handlers with intercepted HTTP and a disposable signing key.
 - The Android job verifies the APK signatures, package IDs and launchers. Non-main runs use a fresh Android 35 emulator, open staff sign-in and browse the real public catalog through checkout and back from customer sign-in. This needs a reachable catalog and an available menu item. It never submits an order. Look for Android-screens and Test-reports in Actions.
 
 ## Existing backend

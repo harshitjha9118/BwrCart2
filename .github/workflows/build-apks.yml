@@ -31,7 +31,9 @@ jobs:
         with:
           deno-version: v2.x
       - name: Check rider administration and push functions
-        run: deno check --no-lock supabase/functions/*/index.ts
+        run: |
+          deno check --no-lock supabase/functions/*/index.ts
+          deno run --no-config --no-lock --cached-only --allow-env --allow-read ci/handlers.mjs
       - name: Exercise order flow in isolated PostgreSQL
         run: |
           npm ci --prefix ci --ignore-scripts

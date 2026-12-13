@@ -157,7 +157,7 @@ fun AdminLoginScreen(
             Spacer(modifier = Modifier.width(12.dp))
             Column {
                 Text("BwrCart Admin", style = MaterialTheme.typography.headlineMedium.copy(fontWeight = FontWeight.ExtraBold))
-                Text("Restricted Operations Console • Barua Sagar", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Operations • Barua Sagar", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
 
@@ -175,7 +175,7 @@ fun AdminLoginScreen(
                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold)
                 )
                 Text(
-                    text = "Only authorized admin accounts in Supabase profiles can access this application. No public signup.",
+                    text = "Use your admin account to manage orders, shops and riders.",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
@@ -217,7 +217,7 @@ fun AdminLoginScreen(
                     if (isLoading) {
                         CircularProgressIndicator(color = CoreColors.White, strokeWidth = 2.dp, modifier = Modifier.size(20.dp))
                     } else {
-                        Text(if (forgotMode) "Send Reset Email" else "Sign In to Admin Suite", style = MaterialTheme.typography.labelLarge)
+                        Text(if (forgotMode) "Send Reset Email" else "Sign In", style = MaterialTheme.typography.labelLarge)
                     }
                 }
                 TextButton(onClick = { forgotMode = !forgotMode }, modifier = Modifier.align(Alignment.End)) {
