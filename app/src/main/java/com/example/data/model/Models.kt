@@ -72,7 +72,7 @@ data class Product(
     val description: String,
     val packInfo: String,
     val priceInr: Int,
-    val isVeg: Boolean,
+    val isVeg: Boolean?,
     val isAvailable: Boolean,
     @DrawableRes val fallbackImageRes: Int,
     val remoteImageUrl: String? = null

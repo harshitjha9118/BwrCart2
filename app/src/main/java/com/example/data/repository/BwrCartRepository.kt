@@ -34,6 +34,9 @@ import `in`.bwrcart.core.network.PlaceLocalOrderItemParam
 import `in`.bwrcart.core.network.PlaceLocalOrderRpcRequest
 import `in`.bwrcart.core.network.ReviewOrderRpcRequest
 import `in`.bwrcart.core.network.SupabaseGateway
+import `in`.bwrcart.core.network.orderChanges
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -53,7 +56,10 @@ class BwrCartRepository(
     private val sessionPreferences: SessionPreferences,
     private val gateway: SupabaseGateway
 ) {
+    val orderChanges = gateway.orderChanges()
     private val orderSubmitMutex = Mutex()
+    @Volatile private var pickupByProduct = emptyMap<String, Store>()
+
 
     val isSupabaseConfigured: Boolean get() = gateway.config.isConfigured
 
@@ -107,43 +113,39 @@ class BwrCartRepository(
             subtitle = "Daily kitchen essentials, fresh produce & school stationery",
             ctaLabel = "Shop Grocery",
             targetServiceTab = ServiceTab.GROCERY,
-            targetCategoryId = StoreCategory.STATIONERY.id,
+            targetCategoryId = null,
             imageRes = R.drawable.img_grocery_stationery_1796866626478
         )
     )
 
-    suspend fun fetchLiveCatalog(): ApiResult<CatalogSnapshot> {
-        val shopsRes = gateway.publicCall { api, bearer ->
-            api.getShops(
-                apiKey = gateway.config.supabaseAnonKey,
-                bearer = bearer,
-                activeFilter = "eq.true"
-            )
-        }
-        if (shopsRes is ApiResult.Error) return shopsRes
-
-        val productsRes = gateway.publicCall { api, bearer ->
-            api.getProducts(
-                apiKey = gateway.config.supabaseAnonKey,
-                bearer = bearer,
-                activeFilter = "eq.true"
-            )
-        }
-        if (productsRes is ApiResult.Error) return productsRes
-
-        val settingsRes = gateway.publicCall { api, bearer ->
-            api.getSettings(apiKey = gateway.config.supabaseAnonKey, bearer = bearer)
-        }
-        val boundaryRes = gateway.publicCall { api, bearer ->
-            api.getDeliveryBoundary(apiKey = gateway.config.supabaseAnonKey, bearer = bearer)
-        }
+    suspend fun fetchLiveCatalog(): ApiResult<CatalogSnapshot> = coroutineScope {
+        val shopsTask = async { gateway.publicCall { api, bearer ->
+            api.getShops(gateway.config.supabaseAnonKey, bearer, activeFilter = "eq.true")
+        } }
+        val productsTask = async { gateway.publicCall { api, bearer ->
+            api.getProducts(gateway.config.supabaseAnonKey, bearer, activeFilter = "eq.true")
+        } }
+        val settingsTask = async { gateway.publicCall { api, bearer ->
+            api.getSettings(gateway.config.supabaseAnonKey, bearer)
+        } }
+        val boundaryTask = async { gateway.publicCall { api, bearer ->
+            api.getDeliveryBoundary(gateway.config.supabaseAnonKey, bearer)
+        } }
+        val shopsRes = shopsTask.await()
+        if (shopsRes is ApiResult.Error) return@coroutineScope shopsRes
+        val productsRes = productsTask.await()
+        if (productsRes is ApiResult.Error) return@coroutineScope productsRes
+        val settingsRes = settingsTask.await()
+        val boundaryRes = boundaryTask.await()
 
         val shops = (shopsRes as ApiResult.Success).data.map { it.toStore() }
         val shopNameMap = shops.associate { it.id to it.name }
-        val products = (productsRes as ApiResult.Success).data.map { dto ->
+        val products = (productsRes as ApiResult.Success).data.filter { it.shopId in shopNameMap }.map { dto ->
             dto.toProduct(shopName = shopNameMap[dto.shopId].orEmpty())
         }
 
+        val byId = shops.associateBy { it.id }
+        pickupByProduct = products.mapNotNull { product -> byId[product.storeId]?.let { product.id to it } }.toMap()
         val settingsDto = (settingsRes as? ApiResult.Success)?.data?.firstOrNull()
         val polygon = (boundaryRes as? ApiResult.Success)?.data?.firstOrNull()?.polygonJson.orEmpty()
 
@@ -157,7 +159,7 @@ class BwrCartRepository(
             boundaryPolygon = polygon
         )
 
-        return ApiResult.Success(CatalogSnapshot(stores = shops, products = products, config = config))
+        ApiResult.Success(CatalogSnapshot(stores = shops, products = products, config = config))
     }
 
     suspend fun verifyDeliveryBoundaryServer(lat: Double, lng: Double): ApiResult<Boolean> {
@@ -209,6 +211,7 @@ class BwrCartRepository(
         }
         if (ordersRes is ApiResult.Error) return ordersRes
         val dto = (ordersRes as ApiResult.Success).data.firstOrNull() ?: return ApiResult.Success(null)
+        if (dto.status != "delivered") return ApiResult.Success(dto.toDomain())
         val reviewsRes = gateway.authorizedCall { bearer ->
             gateway.api!!.getOrderReviews(
                 apiKey = gateway.config.supabaseAnonKey,
@@ -229,13 +232,13 @@ class BwrCartRepository(
         }
         return when (res) {
             is ApiResult.Success -> {
-                val dto = res.data
-                if (!dto.assigned || dto.riderId.isNullOrBlank()) {
+                val dto = res.data.firstOrNull()
+                if (dto?.latitude == null || dto.longitude == null || GeoUtils.isLocationStale(dto.updatedAt, 90_000)) {
                     ApiResult.Success(null)
                 } else {
                     ApiResult.Success(
                         LiveRiderLocation(
-                            riderId = dto.riderId!!,
+                            riderId = dto.riderId.orEmpty(),
                             riderName = dto.riderName.orEmpty(),
                             riderPhone = dto.riderPhone.orEmpty(),
                             latitude = dto.latitude,
@@ -249,8 +252,14 @@ class BwrCartRepository(
         }
     }
 
+    suspend fun deliveryCode(orderId: String): String? {
+        val result = gateway.authorizedCall {
+            gateway.api!!.deliveryCode(gateway.config.supabaseAnonKey, it, OrderIdRpcRequest(orderId))
+        }
+        return (result as? ApiResult.Success)?.data?.takeIf { it.matches(Regex("[0-9]{6}")) }
+    }
+
     suspend fun placeOrderOnServer(
-        idempotencyKey: String,
         address: SavedAddress,
         customerName: String,
         customerPhone: String
@@ -259,9 +268,13 @@ class BwrCartRepository(
         val cleanPhone = customerPhone.filter { it.isDigit() }
         if (cleanName.length < 2) return ApiResult.Error("Enter the recipient's full name.")
         if (cleanPhone.length != 10) return ApiResult.Error("Enter a valid 10-digit mobile number.")
+        if (address.fullAddress.length > 500) return ApiResult.Error("Shorten your address to 500 characters.")
 
         val currentCart = cartDao.getCartItemsSnapshot()
         if (currentCart.isEmpty()) return ApiResult.Error("Your cart is empty.")
+        if (currentCart.size > 50 || currentCart.any { it.quantity !in 1..20 }) {
+            return ApiResult.Error("Choose up to 50 products and 20 units of each.")
+        }
 
         // Server-side boundary verification before submitting order
         val boundaryCheck = verifyDeliveryBoundaryServer(address.latitude, address.longitude)
@@ -270,17 +283,11 @@ class BwrCartRepository(
             return ApiResult.Error("Selected delivery location is outside the active Barua Sagar delivery boundary.")
         }
 
-        val shopId = currentCart.first().storeId
         val rpcReq = PlaceLocalOrderRpcRequest(
-            idempotencyKey = idempotencyKey,
-            shopId = shopId,
             items = currentCart.map { PlaceLocalOrderItemParam(productId = it.productId, quantity = it.quantity) },
             customerName = cleanName,
             customerPhone = cleanPhone,
-            houseNumber = address.houseNumber,
-            street = address.street,
-            landmark = address.landmark,
-            pinCode = address.pinCode,
+            address = address.fullAddress,
             deliveryLat = address.latitude,
             deliveryLng = address.longitude
         )
@@ -296,14 +303,21 @@ class BwrCartRepository(
         return when (res) {
             is ApiResult.Success -> {
                 cartDao.clearCart()
-                ApiResult.Success(res.data.toDomain())
+                readConfirmedOrder(res.data.toString())
             }
             is ApiResult.Error -> res
         }
     }
 
+    private suspend fun readConfirmedOrder(id: String): ApiResult<Order> {
+        val current = fetchSingleOrder(id)
+        val order = (current as? ApiResult.Success)?.data
+        return if (order != null) ApiResult.Success(order)
+        else ApiResult.Error("Order #$id was recorded. Refresh Orders to see its status.")
+    }
+
     suspend fun cancelOrderOnServer(orderId: String): ApiResult<Order> {
-        val res = gateway.authorizedCall { bearer ->
+        val res = gateway.command { bearer ->
             gateway.api!!.rpcCancelCustomerOrder(
                 apiKey = gateway.config.supabaseAnonKey,
                 bearer = bearer,
@@ -311,20 +325,20 @@ class BwrCartRepository(
             )
         }
         return when (res) {
-            is ApiResult.Success -> ApiResult.Success(res.data.toDomain())
+            is ApiResult.Success -> readConfirmedOrder(orderId)
             is ApiResult.Error -> res
         }
     }
 
     suspend fun submitOrderReviewOnServer(orderId: String, stars: Int, comment: String): ApiResult<Unit> {
-        val res = gateway.authorizedCall { bearer ->
+        val res = gateway.command { bearer ->
             gateway.api!!.rpcReviewOrder(
                 apiKey = gateway.config.supabaseAnonKey,
                 bearer = bearer,
                 payload = ReviewOrderRpcRequest(
                     orderId = orderId,
                     stars = stars.coerceIn(1, 5),
-                    comment = comment.trim().take(300)
+                    comment = comment.trim().take(500)
                 )
             )
         }
@@ -353,7 +367,7 @@ class BwrCartRepository(
                 packInfo = product.packInfo,
                 unitPriceInr = product.priceInr,
                 quantity = newQty.coerceAtMost(20),
-                isVeg = product.isVeg,
+                isVeg = product.isVeg == true,
                 imageUrl = product.remoteImageUrl,
                 fallbackImageRes = product.fallbackImageRes
             )
@@ -388,7 +402,7 @@ class BwrCartRepository(
                     packInfo = live.packInfo,
                     unitPriceInr = live.priceInr,
                     quantity = snap.quantity.coerceIn(1, 20),
-                    isVeg = live.isVeg,
+                    isVeg = live.isVeg == true,
                     imageUrl = live.remoteImageUrl,
                     fallbackImageRes = live.fallbackImageRes
                 )
@@ -459,12 +473,13 @@ class BwrCartRepository(
                 apiKey = gateway.config.supabaseAnonKey,
                 bearer = bearer,
                 idFilter = "eq.${current.userId}",
-                updates = mapOf("full_name" to fullName.trim(), "phone" to phone.trim())
+                updates = mapOf("name" to fullName.trim(), "phone" to phone.trim())
             )
         }
         return when (res) {
             is ApiResult.Success -> {
-                gateway.sessionStorage.saveSession(current.copy(fullName = fullName.trim(), phone = phone.trim()))
+                val saved = res.data.singleOrNull() ?: return ApiResult.Error("Profile was not updated.")
+                gateway.updateProfile(current.userId, saved, current.email)
                 ApiResult.Success(Unit)
             }
             is ApiResult.Error -> res
@@ -496,15 +511,15 @@ class BwrCartRepository(
             serviceTab = tab,
             primaryCategory = cat,
             tags = listOfNotNull(cat.title, description.takeIf { it.isNotBlank() }?.take(36)),
-            locality = locality.ifBlank { address },
+            locality = address.ifBlank { locality },
             address = address,
             contactPhone = contactPhone,
             isOpen = isOpen,
             isPureVeg = isPureVeg,
             availabilityLabel = if (isOpen) "Open" else "Closed",
             coverImageRes = fallbackCover,
-            remoteCoverUrl = gateway.config.storagePublicUrl("shop-images", coverUrl),
-            remoteLogoUrl = gateway.config.storagePublicUrl("shop-images", logoUrl),
+            remoteCoverUrl = gateway.config.storagePublicUrl("product-images", coverUrl),
+            remoteLogoUrl = gateway.config.storagePublicUrl("product-images", logoUrl),
             latitude = latitude,
             longitude = longitude
         )
@@ -524,7 +539,8 @@ class BwrCartRepository(
             storeName = shopName,
             name = name,
             menuSection = category.ifBlank { "Menu" },
-            description = description,
+            // Hide the stock import placeholder without changing the shop's product record.
+            description = description.takeUnless { it.trim().equals("Sample product", ignoreCase = true) }.orEmpty(),
             packInfo = packInfo,
             priceInr = priceInr,
             isVeg = isVeg,
@@ -536,9 +552,10 @@ class BwrCartRepository(
 
     private fun OrderDto.toDomain(ratingStars: Int? = null, reviewComment: String? = null): Order {
         val createdMillis = GeoUtils.parseIsoMillis(createdAt) ?: System.currentTimeMillis()
+        val pickup = items.firstOrNull()?.let { pickupByProduct[it.productId] }
         return Order(
             id = id,
-            storeId = shopId,
+            storeId = shopId.ifBlank { pickup?.id.orEmpty() },
             storeName = shopName,
             items = items.map {
                 OrderItemSnapshot(
@@ -555,8 +572,8 @@ class BwrCartRepository(
             addressSummary = deliveryAddress,
             deliveryLat = deliveryLat,
             deliveryLng = deliveryLng,
-            storeLat = shopLat,
-            storeLng = shopLng,
+            storeLat = pickup?.latitude ?: shopLat,
+            storeLng = pickup?.longitude ?: shopLng,
             customerName = customerName,
             customerPhone = customerPhone,
             paymentMethod = paymentMethod,

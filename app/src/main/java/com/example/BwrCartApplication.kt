@@ -1,6 +1,10 @@
 package com.example
 
 import android.app.Application
+import com.google.firebase.messaging.FirebaseMessaging
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import com.example.data.local.BwrCartDatabase
 import com.example.data.local.SessionPreferences
 import com.example.data.repository.BwrCartRepository
@@ -45,5 +49,10 @@ class BwrCartApplication : Application() {
         )
         networkMonitor = NetworkStatusMonitor(this)
         locationHelper = RealLocationHelper(this)
+
+        // onNewToken only runs when Firebase rotates its token. Re-register on upgrades too.
+        runCatching { FirebaseMessaging.getInstance().token }.getOrNull()?.addOnSuccessListener { token ->
+            CoroutineScope(Dispatchers.IO).launch { gateway.registerPushToken(token) }
+        }
     }
 }

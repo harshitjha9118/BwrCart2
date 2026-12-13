@@ -32,6 +32,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Tune
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material.icons.rounded.AccessTime
 import androidx.compose.material.icons.rounded.Close
@@ -139,6 +148,13 @@ fun HomeScreen(
     onUpdateCartQty: (String, Int) -> Unit,
     bottomContentPadding: Dp
 ) {
+    var searching by rememberSaveable { mutableStateOf(false) }
+    val menus = remember(allProducts) { allProducts.groupBy(Product::storeId) }
+    if (searching) {
+        CatalogSearch(allStores, menus, favoriteStoreIds, homeState.searchQuery,
+            onClose = { searching = false },
+            onOpen = { id -> searching = false; onStoreClick(id) })
+    }
     val voiceLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.StartActivityForResult()
     ) { result ->
@@ -152,8 +168,8 @@ fun HomeScreen(
 
     val cartQtyMap = remember(cartItems) { cartItems.associate { it.productId to it.quantity } }
 
-    val circularCategories = remember(homeState.selectedServiceTab) {
-        if (homeState.selectedServiceTab == ServiceTab.FOOD) {
+    val circularCategories = remember(homeState.selectedServiceTab, allStores) {
+        val choices = if (homeState.selectedServiceTab == ServiceTab.FOOD) {
             listOf(
                 CircularCategoryUi(StoreCategory.RESTAURANTS, R.drawable.img_banner_food_1796866624130),
                 CircularCategoryUi(StoreCategory.SWEETS, R.drawable.img_sweets_mithai_1796866626016),
@@ -168,6 +184,7 @@ fun HomeScreen(
                 CircularCategoryUi(StoreCategory.FRESH_PRODUCE, R.drawable.img_grocery_stationery_1796866626478)
             )
         }
+        choices.filter { choice -> allStores.any { it.primaryCategory == choice.category } }
     }
 
     val filteredStores = remember(homeState, allStores, allProducts) {
@@ -184,14 +201,14 @@ fun HomeScreen(
                 QuickFilter.OPEN_NOW -> store.isOpen
                 QuickFilter.SWEETS -> store.primaryCategory == StoreCategory.SWEETS
                 QuickFilter.STATIONERY -> store.primaryCategory == StoreCategory.STATIONERY
-                QuickFilter.UNDER_200 -> allProducts.any { it.storeId == store.id && it.priceInr <= 200 && it.isAvailable }
+                QuickFilter.UNDER_200 -> menus[store.id].orEmpty().any { it.priceInr <= 200 && it.isAvailable }
             }
 
             val matchesQuery = query.isEmpty() ||
                 store.name.lowercase().contains(query) ||
                 store.locality.lowercase().contains(query) ||
                 store.tags.any { it.lowercase().contains(query) } ||
-                allProducts.any { it.storeId == store.id && it.name.lowercase().contains(query) }
+                menus[store.id].orEmpty().any { it.name.contains(query, true) || it.description.contains(query, true) }
 
             matchesTab && matchesCat && matchesFilter && matchesQuery
         }
@@ -199,11 +216,11 @@ fun HomeScreen(
 
     val featuredProducts = remember(homeState, allProducts, allStores) {
         val query = homeState.searchQuery.trim().lowercase()
-        val tabStoreIds = allStores.filter { it.serviceTab == homeState.selectedServiceTab && it.isOpen }.map { it.id }.toSet()
+        val tabStoreIds = filteredStores.filter { it.isOpen }.map { it.id }.toSet()
         allProducts.filter { prod ->
-            val inTab = if (query.isNotEmpty()) true else prod.storeId in tabStoreIds
+            val inTab = prod.storeId in tabStoreIds
             val matchesFilter = when (homeState.selectedFilter) {
-                QuickFilter.PURE_VEG -> prod.isVeg
+                QuickFilter.PURE_VEG -> prod.isVeg == true
                 QuickFilter.UNDER_200 -> prod.priceInr <= 200
                 else -> true
             }
@@ -253,7 +270,7 @@ fun HomeScreen(
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Text(
-                                    text = activeAddress?.label?.displayName ?: "Select Location",
+                                    text = activeAddress?.let { "Deliver to ${it.label.displayName}  ·  ${it.pinCode}" } ?: "Set delivery location",
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                                     color = BwrBlack,
                                     maxLines = 1
@@ -327,7 +344,7 @@ fun HomeScreen(
                         Box(contentAlignment = Alignment.CenterStart, modifier = Modifier.weight(1f)) {
                             if (homeState.searchQuery.isEmpty()) {
                                 Text(
-                                    text = "Search dishes, sweets, groceries, stationery…",
+                                    text = "Search dishes or shops",
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = BwrHint,
                                     maxLines = 1,
@@ -349,6 +366,9 @@ fun HomeScreen(
                             IconButton(onClick = { onSearchQueryChange("") }, modifier = Modifier.size(32.dp)) {
                                 Icon(Icons.Rounded.Close, contentDescription = "Clear search", tint = BwrMuted, modifier = Modifier.size(18.dp))
                             }
+                        }
+                        IconButton(onClick = { searching = true }, modifier = Modifier.size(40.dp).testTag("advanced_search")) {
+                            Icon(Icons.Rounded.Tune, contentDescription = "Search filters", tint = BwrBlack)
                         }
                         Box(modifier = Modifier.height(20.dp).width(1.dp).background(BwrBorder))
                         IconButton(
@@ -441,7 +461,7 @@ fun HomeScreen(
                         }
                     }
 
-                    item(key = "hours_banner") {
+                    if (!businessHours.isOpenNow) item(key = "hours_banner") {
                         Surface(
                             color = if (businessHours.isOpenNow) VegGreenSoft else BwrRedSoft,
                             shape = RoundedCornerShape(10.dp),
@@ -539,7 +559,14 @@ fun HomeScreen(
                             contentPadding = PaddingValues(horizontal = 16.dp),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(QuickFilter.entries, key = { it.name }) { filter ->
+                            items(QuickFilter.entries.filter { filter ->
+                                when (filter) {
+                                    QuickFilter.PURE_VEG -> allStores.any { it.isPureVeg }
+                                    QuickFilter.SWEETS -> homeState.selectedServiceTab == ServiceTab.FOOD
+                                    QuickFilter.STATIONERY -> allStores.any { it.primaryCategory == StoreCategory.STATIONERY }
+                                    else -> true
+                                }
+                            }, key = { it.name }) { filter ->
                                 val selected = homeState.selectedFilter == filter
                                 FilterChip(
                                     selected = selected,
@@ -568,7 +595,7 @@ fun HomeScreen(
                         item(key = "featured_products") {
                             Column {
                                 Text(
-                                    text = "Available Items in Barua Sagar",
+                                    text = if (homeState.searchQuery.isBlank()) "Explore the menu" else "Matching items",
                                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                     color = BwrBlack,
                                     modifier = Modifier.padding(horizontal = 16.dp)
@@ -601,9 +628,9 @@ fun HomeScreen(
                         ) {
                             Text(
                                 text = if (homeState.selectedServiceTab == ServiceTab.FOOD) {
-                                    "Restaurants & Sweet Shops (${filteredStores.size})"
+                                    "Restaurants & sweets  ·  ${filteredStores.size}"
                                 } else {
-                                    "Grocery & Stationery Stores (${filteredStores.size})"
+                                    "Local shops  ·  ${filteredStores.size}"
                                 },
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = BwrBlack
@@ -640,6 +667,7 @@ fun HomeScreen(
                         items(filteredStores, key = { it.id }) { store ->
                             LiveStoreCard(
                                 store = store,
+                                menu = menus[store.id].orEmpty(),
                                 isFavorite = store.id in favoriteStoreIds,
                                 onClick = { onStoreClick(store.id) },
                                 onToggleFavorite = { onToggleFavorite(store.id) },
@@ -762,7 +790,7 @@ private fun LiveProductRecommendationCard(
                     contentScale = ContentScale.Crop,
                     modifier = Modifier.fillMaxSize()
                 )
-                Surface(
+                if (product.isVeg != null) Surface(
                     color = BwrWhite.copy(alpha = 0.92f),
                     shape = RoundedCornerShape(6.dp),
                     modifier = Modifier.align(Alignment.TopStart).padding(7.dp)
@@ -798,6 +826,7 @@ private fun LiveProductRecommendationCard(
 @Composable
 private fun LiveStoreCard(
     store: Store,
+    menu: List<Product>,
     isFavorite: Boolean,
     onClick: () -> Unit,
     onToggleFavorite: () -> Unit,
@@ -846,6 +875,11 @@ private fun LiveStoreCard(
                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                         )
                     }
+                }
+                menu.minOfOrNull { it.priceInr }?.let { from ->
+                    Text("${menu.size} items  ·  From ₹$from", color = BwrWhite,
+                        style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.align(Alignment.BottomStart).padding(14.dp))
                 }
                 Surface(
                     onClick = onToggleFavorite,
@@ -902,6 +936,70 @@ private fun LiveStoreCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+                }
+            }
+        }
+    }
+}
+
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CatalogSearch(
+    stores: List<Store>,
+    menus: Map<String, List<Product>>,
+    favorites: Set<String>,
+    initialQuery: String,
+    onClose: () -> Unit,
+    onOpen: (String) -> Unit
+) {
+    var query by rememberSaveable { mutableStateOf(initialQuery) }
+    var favoritesOnly by rememberSaveable { mutableStateOf(false) }
+    var budget by rememberSaveable { mutableStateOf(false) }
+    var cheapest by rememberSaveable { mutableStateOf(false) }
+    val results = remember(stores, menus, favorites, query, favoritesOnly, budget, cheapest) {
+        val q = query.trim()
+        stores.mapNotNull { store ->
+            if (favoritesOnly && store.id !in favorites) return@mapNotNull null
+            val match = listOf(store.name, store.address, store.primaryCategory.title).any { it.contains(q, true) }
+            val dishes = menus[store.id].orEmpty().filter { product ->
+                product.isAvailable && (!budget || product.priceInr <= 200) &&
+                    (match || listOf(product.name, product.description, product.menuSection).any { it.contains(q, true) })
+            }
+            if (dishes.isEmpty() && (!match || budget)) null else store to dishes.minByOrNull { it.priceInr }
+        }.sortedBy { if (cheapest) it.second?.priceInr ?: Int.MAX_VALUE else 0 }
+    }
+    ModalBottomSheet(onDismissRequest = onClose, containerColor = BwrWhite) {
+        Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 18.dp)) {
+            Text("Find food & groceries", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.ExtraBold, color = BwrBlack)
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(value = query, onValueChange = { query = it },
+                placeholder = { Text("Search menus, shops or streets") },
+                leadingIcon = { Icon(Icons.Rounded.Search, null, tint = BwrRed) },
+                shape = RoundedCornerShape(16.dp), singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag("catalog_search_query"))
+            LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                item { FilterChip(budget, { budget = !budget }, { Text("Up to ₹200") }) }
+                item { FilterChip(cheapest, { cheapest = !cheapest }, { Text("Lowest price") }) }
+                item { FilterChip(favoritesOnly, { favoritesOnly = !favoritesOnly }, { Text("Favorites") }) }
+            }
+            Text(if (results.isEmpty()) "No matches. Try another search or clear a filter." else "${results.size} places",
+                color = BwrMuted, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(vertical = 8.dp))
+            LazyColumn(modifier = Modifier.weight(1f, fill = false), contentPadding = PaddingValues(bottom = 24.dp)) {
+                items(results, key = { it.first.id }) { (shop, dish) ->
+                    Row(Modifier.fillMaxWidth().clickable { onOpen(shop.id) }.padding(vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        AsyncImage(model = dish?.remoteImageUrl ?: shop.remoteCoverUrl ?: shop.coverImageRes,
+                            contentDescription = null, contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(60.dp).clip(RoundedCornerShape(12.dp)))
+                        Column(Modifier.weight(1f)) {
+                            Text(shop.name, color = BwrBlack, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(dish?.name ?: shop.address, color = BwrMuted, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        if (dish != null) Text("₹${dish.priceInr}", color = BwrRed, fontWeight = FontWeight.Bold)
+                    }
+                    HorizontalDivider(color = BwrBorder)
                 }
             }
         }

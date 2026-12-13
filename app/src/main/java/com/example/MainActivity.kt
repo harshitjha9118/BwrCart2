@@ -1,6 +1,7 @@
 package com.example
 
 import android.os.Bundle
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
@@ -21,6 +22,15 @@ class MainActivity : ComponentActivity() {
         )
     }
 
+    private fun orderId(intent: Intent?): String? =
+        (intent?.getStringExtra("track_order_id") ?: intent?.getStringExtra("order_id"))
+            ?.takeIf { it.matches(Regex("[a-zA-Z0-9_-]{1,80}")) }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        orderId(intent)?.let(viewModel::openNotification)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -34,7 +44,7 @@ class MainActivity : ComponentActivity() {
             )
         )
 
-        val deepLinkOrderId = intent?.getStringExtra("track_order_id")
+        val deepLinkOrderId = orderId(intent)
 
         setContent {
             BwrCartTheme {

@@ -17,7 +17,11 @@ import `in`.bwrcart.core.network.ManageRiderEdgeRequest
 import `in`.bwrcart.core.network.SaveBoundaryRpcRequest
 import `in`.bwrcart.core.network.SettlementRpcRequest
 import `in`.bwrcart.core.network.SupabaseGateway
+import `in`.bwrcart.core.network.orderChanges
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import `in`.bwrcart.core.network.AdvanceOrderRpcRequest
 
 data class AdminDashboardSnapshot(
     val orders: List<OrderDto>,
@@ -33,6 +37,7 @@ data class AdminDashboardSnapshot(
 )
 
 class AdminRepository(private val gateway: SupabaseGateway) {
+    val orderChanges = gateway.orderChanges()
 
     val sessionFlow: Flow<AuthSession> = gateway.sessionStorage.sessionFlow
     val isConfigured: Boolean get() = gateway.config.isConfigured
@@ -48,47 +53,45 @@ class AdminRepository(private val gateway: SupabaseGateway) {
 
     suspend fun signOutAdmin() = gateway.signOutAndCleanup()
 
-    suspend fun syncAllAdminData(): ApiResult<AdminDashboardSnapshot> {
-        val service = gateway.api ?: return ApiResult.Error("Backend unavailable.")
+    suspend fun syncAllAdminData(): ApiResult<AdminDashboardSnapshot> = coroutineScope {
+        val service = gateway.api ?: return@coroutineScope ApiResult.Error("Backend unavailable.")
         val ordersRes = gateway.authorizedCall { bearer ->
             service.getOrders(apiKey = gateway.config.supabaseAnonKey, bearer = bearer)
         }
         val orders = when (ordersRes) {
             is ApiResult.Success -> ordersRes.data
-            is ApiResult.Error -> return ordersRes
+            is ApiResult.Error -> return@coroutineScope ordersRes
         }
 
-        val shopsRes = gateway.authorizedCall { bearer ->
-            service.getShops(apiKey = gateway.config.supabaseAnonKey, bearer = bearer)
-        }
-        val productsRes = gateway.authorizedCall { bearer ->
-            service.getProducts(apiKey = gateway.config.supabaseAnonKey, bearer = bearer)
-        }
-        val profilesRes = gateway.authorizedCall { bearer ->
-            service.getProfiles(apiKey = gateway.config.supabaseAnonKey, bearer = bearer)
-        }
-        val liveRes = gateway.authorizedCall { bearer ->
-            service.getRiderLive(apiKey = gateway.config.supabaseAnonKey, bearer = bearer)
-        }
-        val settlementsRes = gateway.authorizedCall { bearer ->
-            service.getRiderSettlements(apiKey = gateway.config.supabaseAnonKey, bearer = bearer)
-        }
-        val codRes = gateway.authorizedCall { bearer ->
-            service.getCodDeposits(apiKey = gateway.config.supabaseAnonKey, bearer = bearer)
-        }
-        val reviewsRes = gateway.authorizedCall { bearer ->
-            service.getOrderReviews(apiKey = gateway.config.supabaseAnonKey, bearer = bearer)
-        }
-        val settingsRes = gateway.authorizedCall { bearer ->
-            service.getSettings(apiKey = gateway.config.supabaseAnonKey, bearer = bearer)
-        }
-        val boundaryRes = gateway.authorizedCall { bearer ->
-            service.getDeliveryBoundary(apiKey = gateway.config.supabaseAnonKey, bearer = bearer)
-        }
+        val shopsTask = async { gateway.authorizedCall { service.getShops(gateway.config.supabaseAnonKey, it) } }
+        val productsTask = async { gateway.authorizedCall { service.getProducts(gateway.config.supabaseAnonKey, it) } }
+        val profilesTask = async { gateway.authorizedCall { service.getProfiles(gateway.config.supabaseAnonKey, it) } }
+        val liveTask = async { gateway.authorizedCall { service.getRiderLive(gateway.config.supabaseAnonKey, it) } }
+        val settlementsTask = async { gateway.authorizedCall { service.getRiderSettlements(gateway.config.supabaseAnonKey, it) } }
+        val codTask = async { gateway.authorizedCall { service.getCodDeposits(gateway.config.supabaseAnonKey, it) } }
+        val reviewsTask = async { gateway.authorizedCall { service.getOrderReviews(gateway.config.supabaseAnonKey, it) } }
+        val settingsTask = async { gateway.authorizedCall { service.getSettings(gateway.config.supabaseAnonKey, it) } }
+        val boundaryTask = async { gateway.authorizedCall { service.getDeliveryBoundary(gateway.config.supabaseAnonKey, it) } }
 
-        return ApiResult.Success(
+        val shopsRes = shopsTask.await()
+        val productsRes = productsTask.await()
+        val profilesRes = profilesTask.await()
+        val liveRes = liveTask.await()
+        val settlementsRes = settlementsTask.await()
+        val codRes = codTask.await()
+        val reviewsRes = reviewsTask.await()
+        val settingsRes = settingsTask.await()
+        val boundaryRes = boundaryTask.await()
+        listOf(shopsRes, productsRes, profilesRes).filterIsInstance<ApiResult.Error>().firstOrNull()?.let {
+            return@coroutineScope it
+        }
+        val profiles = (profilesRes as? ApiResult.Success)?.data.orEmpty().associateBy { it.id }
+        ApiResult.Success(
             AdminDashboardSnapshot(
-                orders = orders,
+                orders = orders.map { order ->
+                    val rider = profiles[order.riderId]
+                    order.copy(riderName = rider?.fullName ?: order.riderName, riderPhone = rider?.phone ?: order.riderPhone)
+                },
                 shops = (shopsRes as? ApiResult.Success)?.data.orEmpty(),
                 products = (productsRes as? ApiResult.Success)?.data.orEmpty(),
                 profiles = (profilesRes as? ApiResult.Success)?.data.orEmpty(),
@@ -151,45 +154,13 @@ class AdminRepository(private val gateway: SupabaseGateway) {
         }
     }
 
-    // -------- ORDER FALLBACK MANAGEMENT --------
-    suspend fun assignRiderManually(orderId: String, rider: ProfileDto): ApiResult<OrderDto> {
-        val service = gateway.api ?: return ApiResult.Error("Backend unavailable.")
-        val res = gateway.authorizedCall { bearer ->
-            service.patchOrderAdmin(
-                apiKey = gateway.config.supabaseAnonKey,
-                bearer = bearer,
-                idFilter = "eq.$orderId",
-                updates = mapOf(
-                    "rider_id" to rider.id,
-                    "rider_name" to rider.fullName,
-                    "rider_phone" to rider.phone,
-                    "status" to "assigned"
-                )
-            )
-        }
-        return when (res) {
-            is ApiResult.Success -> res.data.firstOrNull()?.let { ApiResult.Success(it) }
-                ?: ApiResult.Error("Unable to assign rider.")
-            is ApiResult.Error -> res
-        }
-    }
+    suspend fun assignRiderManually(orderId: String, rider: ProfileDto) =
+        updateOrderStatusAdmin(orderId, "assigned", rider.id)
 
-    suspend fun updateOrderStatusAdmin(orderId: String, status: String): ApiResult<OrderDto> {
-        val service = gateway.api ?: return ApiResult.Error("Backend unavailable.")
-        val res = gateway.authorizedCall { bearer ->
-            service.patchOrderAdmin(
-                apiKey = gateway.config.supabaseAnonKey,
-                bearer = bearer,
-                idFilter = "eq.$orderId",
-                updates = mapOf("status" to status)
-            )
+    suspend fun updateOrderStatusAdmin(orderId: String, status: String, riderId: String? = null): ApiResult<Unit> =
+        gateway.command { bearer ->
+            gateway.api!!.rpcAdvanceOrder(gateway.config.supabaseAnonKey, bearer, AdvanceOrderRpcRequest(orderId, status, riderId))
         }
-        return when (res) {
-            is ApiResult.Success -> res.data.firstOrNull()?.let { ApiResult.Success(it) }
-                ?: ApiResult.Error("Unable to update order status.")
-            is ApiResult.Error -> res
-        }
-    }
 
     // -------- RIDER MANAGEMENT VIA SERVER EDGE FUNCTION (ZERO SERVICE-ROLE KEYS IN APK) --------
     suspend fun manageRider(request: ManageRiderEdgeRequest): ApiResult<String> {
@@ -199,7 +170,7 @@ class AdminRepository(private val gateway: SupabaseGateway) {
         }
         return when (res) {
             is ApiResult.Success -> {
-                if (res.data.ok) ApiResult.Success(res.data.riderId.orEmpty())
+                if (res.data.ok || !res.data.id.isNullOrBlank()) ApiResult.Success(res.data.riderId ?: res.data.id.orEmpty())
                 else ApiResult.Error(res.data.error ?: "Rider operation failed on server.")
             }
             is ApiResult.Error -> res
@@ -207,36 +178,36 @@ class AdminRepository(private val gateway: SupabaseGateway) {
     }
 
     // -------- SETTLEMENTS & COD DEPOSITS (ATOMIC RPCs) --------
-    suspend fun recordRiderPayout(idempotencyKey: String, riderId: String, amountInr: Int, ref: String): ApiResult<RiderSettlementDto> {
+    suspend fun recordRiderPayout(riderId: String, amountInr: Int, ref: String): ApiResult<Unit> {
         val service = gateway.api ?: return ApiResult.Error("Backend unavailable.")
-        return gateway.authorizedCall { bearer ->
+        return gateway.command { bearer ->
             service.rpcRecordRiderSettlement(
                 apiKey = gateway.config.supabaseAnonKey,
                 bearer = bearer,
-                payload = SettlementRpcRequest(idempotencyKey, riderId, amountInr, ref)
+                payload = SettlementRpcRequest(riderId, amountInr, ref)
             )
         }
     }
 
-    suspend fun recordCodDeposit(idempotencyKey: String, riderId: String, amountInr: Int, ref: String): ApiResult<CodDepositDto> {
+    suspend fun recordCodDeposit(riderId: String, amountInr: Int, ref: String): ApiResult<Unit> {
         val service = gateway.api ?: return ApiResult.Error("Backend unavailable.")
-        return gateway.authorizedCall { bearer ->
+        return gateway.command { bearer ->
             service.rpcRecordCodDeposit(
                 apiKey = gateway.config.supabaseAnonKey,
                 bearer = bearer,
-                payload = SettlementRpcRequest(idempotencyKey, riderId, amountInr, ref)
+                payload = SettlementRpcRequest(riderId, amountInr, ref)
             )
         }
     }
 
     // -------- BOUNDARY & SETTINGS --------
-    suspend fun saveDeliveryBoundary(polygon: List<BoundaryPointDto>): ApiResult<Boolean> {
+    suspend fun saveDeliveryBoundary(polygon: List<BoundaryPointDto>): ApiResult<Unit> {
         val service = gateway.api ?: return ApiResult.Error("Backend unavailable.")
-        return gateway.authorizedCall { bearer ->
+        return gateway.command { bearer ->
             service.rpcSaveDeliveryBoundary(
                 apiKey = gateway.config.supabaseAnonKey,
                 bearer = bearer,
-                payload = SaveBoundaryRpcRequest(polygon)
+                payload = SaveBoundaryRpcRequest(polygon.map { listOf(it.lng, it.lat) })
             )
         }
     }
@@ -248,20 +219,16 @@ class AdminRepository(private val gateway: SupabaseGateway) {
                 apiKey = gateway.config.supabaseAnonKey,
                 bearer = bearer,
                 updates = mapOf(
-                    "delivery_fee_inr" to settings.deliveryFeeInr,
-                    "rider_earning_inr" to settings.riderEarningInr,
+                    "delivery_fee" to settings.deliveryFeeInr,
+                    "rider_fee" to settings.riderEarningInr,
                     "accepting_orders" to settings.acceptingOrders,
-                    "open_hour_ist" to settings.openHourIst,
-                    "close_hour_ist" to settings.closeHourIst,
-                    "support_phone" to settings.supportPhone,
-                    "service_area_name" to settings.serviceAreaName,
-                    "request_expiry_seconds" to settings.requestExpirySeconds
+                    "service_area" to settings.serviceAreaName
                 )
             )
         }
         return when (res) {
             is ApiResult.Success -> res.data.firstOrNull()?.let { ApiResult.Success(it) }
-                ?: ApiResult.Success(settings)
+                ?: ApiResult.Error("No settings were updated.")
             is ApiResult.Error -> res
         }
     }

@@ -67,6 +67,7 @@ import `in`.bwrcart.core.ui.OsmPinStyle
 fun AdminOrdersScreen(
     uiState: AdminUiState,
     onToggleOrderSound: (Boolean) -> Unit,
+    onAdvance: (String, String) -> Unit,
     onAssignRiderFallback: (String, ProfileDto) -> Unit,
     onCancelOrder: (String) -> Unit,
     bottomContentPadding: Dp
@@ -203,7 +204,7 @@ fun AdminOrdersScreen(
         }
     }
 
-    val activeSheet = selectedOrder
+    val activeSheet = uiState.orders.firstOrNull { it.id == selectedOrder?.id }
     if (activeSheet != null) {
         ModalBottomSheet(onDismissRequest = { selectedOrder = null }) {
             Column(
@@ -242,10 +243,20 @@ fun AdminOrdersScreen(
                 HorizontalDivider()
                 Text("Subtotal ₹${activeSheet.subtotalInr} + Delivery ₹${activeSheet.deliveryChargeInr} = Total ₹${activeSheet.totalInr} COD (Rider Earning ₹${activeSheet.riderEarningInr})", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
 
-                // Emergency manual rider fallback assignment
-                if (activeSheet.status.lowercase() !in setOf("delivered", "cancelled")) {
-                    Text("Fallback Manual Rider Assignment", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                    val activeRiders = uiState.riders.filter { it.isActive }
+                val next = mapOf("pending" to "accepted", "accepted" to "preparing", "preparing" to "ready")[activeSheet.status]
+                if (next != null) {
+                    Button(onClick = {
+                        onAdvance(activeSheet.id, next)
+                        selectedOrder = null
+                    }, modifier = Modifier.fillMaxWidth()) { Text("Mark $next") }
+                }
+                if (activeSheet.status == "ready" && activeSheet.riderId == null) {
+                    Text("Assign an available rider", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
+                    val activeRiders = uiState.riders.filter { rider ->
+                        rider.isActive && uiState.riderLive.any {
+                            it.riderId == rider.id && it.isOnline && !GeoUtils.isLocationStale(it.updatedAt, 90_000)
+                        } && uiState.orders.none { it.riderId == rider.id && (it.inProgress || it.needsResponse) }
+                    }
                     if (activeRiders.isEmpty()) {
                         Text("No active riders found.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     } else {
@@ -267,6 +278,8 @@ fun AdminOrdersScreen(
                         }
                     }
 
+                }
+                if (activeSheet.status in setOf("pending", "accepted", "preparing", "ready", "assigned")) {
                     Button(
                         onClick = {
                             onCancelOrder(activeSheet.id)

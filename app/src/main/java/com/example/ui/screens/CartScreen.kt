@@ -61,6 +61,7 @@ import com.example.ui.theme.VegGreenSoft
 @Composable
 fun CartScreen(
     cartItems: List<CartItem>,
+    dietaryLabels: Map<String, Boolean?>,
     deliveryFeeInr: Int,
     onUpdateQuantity: (String, Int) -> Unit,
     onRemoveItem: (String) -> Unit,
@@ -69,6 +70,7 @@ fun CartScreen(
     onProceedToCheckout: () -> Unit,
     bottomContentPadding: Dp
 ) {
+    val itemCount = cartItems.sumOf { it.quantity }
     val subtotal = cartItems.sumOf { it.lineTotalInr }
     val deliveryCharge = if (cartItems.isNotEmpty()) deliveryFeeInr else 0
     val finalTotal = subtotal + deliveryCharge
@@ -94,7 +96,11 @@ fun CartScreen(
                         color = BwrBlack
                     )
                     Text(
-                        text = if (cartItems.isEmpty()) "Barua Sagar Express Delivery" else "${cartItems.sumOf { it.quantity }} items ready for checkout",
+                        text = when (itemCount) {
+                            0 -> "Barua Sagar Express Delivery"
+                            1 -> "1 item ready for checkout"
+                            else -> "$itemCount items ready for checkout"
+                        },
                         style = MaterialTheme.typography.bodySmall,
                         color = BwrMuted
                     )
@@ -197,7 +203,7 @@ fun CartScreen(
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    VegNonVegIndicator(isVeg = item.isVeg, size = 13.dp)
+                                    VegNonVegIndicator(isVeg = dietaryLabels[item.productId], size = 13.dp)
                                     Spacer(modifier = Modifier.width(6.dp))
                                     Text(
                                         text = item.name,
@@ -296,7 +302,7 @@ fun CartScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Cash on Delivery only • Verified server pricing",
+                                        text = "Pay cash on delivery",
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = VegGreen
                                     )

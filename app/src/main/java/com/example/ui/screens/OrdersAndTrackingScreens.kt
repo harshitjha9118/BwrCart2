@@ -367,6 +367,7 @@ fun OrderTrackingScreen(
     orderId: String,
     order: Order?,
     liveRider: LiveRiderLocation?,
+    deliveryCode: String?,
     boundaryPolygon: List<BoundaryPointDto>,
     onBack: () -> Unit,
     onPollTracking: (String) -> Unit,
@@ -528,7 +529,7 @@ fun OrderTrackingScreen(
                             text = if (liveRider?.latitude != null) {
                                 "Live Rider GPS Active"
                             } else {
-                                "Shop & Delivery Locations • OpenStreetMap"
+                                "Waiting for live GPS • OpenStreetMap"
                             },
                             style = MaterialTheme.typography.labelSmall,
                             color = BwrWhite,
@@ -538,6 +539,16 @@ fun OrderTrackingScreen(
                 }
             }
 
+            if (order.status == OrderStatus.PICKED_UP && deliveryCode != null) {
+                item(key = "delivery_code") {
+                    Surface(color = BwrRedSoft, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text("Delivery code  $deliveryCode", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, color = BwrBlack)
+                            Text("Share with your rider only when you receive this order.", color = BwrCharcoal)
+                        }
+                    }
+                }
+            }
             // Live Status Timeline Card
             item(key = "status_timeline") {
                 Surface(

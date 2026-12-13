@@ -190,7 +190,7 @@ fun PartnerEarningsAndCodScreen(
                                 Column {
                                     Text("Payout Settled", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
                                     Text(
-                                        text = "${GeoUtils.formatLocalTimestamp(s.settledAt)} • Ref: ${s.transactionRef.ifBlank { "Recorded" }}",
+                                        text = "${GeoUtils.formatLocalTimestamp(s.settledAt)} • Ref: ${s.transactionRef.orEmpty().ifBlank { "Recorded" }}",
                                         style = MaterialTheme.typography.labelSmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
@@ -241,7 +241,7 @@ fun PartnerEarningsAndCodScreen(
                             ) {
                                 Column {
                                     Text("COD Deposit Confirmed", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold))
-                                    Text("${GeoUtils.formatLocalTimestamp(dep.depositedAt)} • ${dep.transactionRef.ifBlank { "Cash handover" }}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    Text("${GeoUtils.formatLocalTimestamp(dep.depositedAt)} • ${dep.transactionRef.orEmpty().ifBlank { "Cash handover" }}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                 }
                                 Text("₹${dep.amountInr}", style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold), color = CoreColors.Amber)
                             }

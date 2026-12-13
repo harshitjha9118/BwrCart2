@@ -2,6 +2,11 @@ package `in`.bwrcart.admin.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.material3.AlertDialog
+import `in`.bwrcart.core.model.ProfileDto
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -64,11 +69,27 @@ fun AdminRidersScreen(
     uiState: AdminUiState,
     onRefresh: () -> Unit,
     onCreateRider: (String, String, String, String, String, () -> Unit) -> Unit,
+    onUpdateRider: (String, String, String, String, () -> Unit) -> Unit,
     onSetRiderActive: (String, Boolean) -> Unit,
     onRemoveRiderAccess: (String) -> Unit,
     bottomContentPadding: Dp
 ) {
+    var revoke by remember { mutableStateOf<ProfileDto?>(null) }
+    revoke?.let { rider ->
+        AlertDialog(
+            onDismissRequest = { revoke = null },
+            title = { Text("Revoke rider access?") },
+            text = { Text("Block ${rider.fullName.ifBlank { rider.phone.orEmpty() }} from signing in? Delivery history will be retained.") },
+            confirmButton = {
+                TextButton(onClick = { revoke = null; onRemoveRiderAccess(rider.id) }) {
+                    Text("Revoke access", color = CoreColors.Red)
+                }
+            },
+            dismissButton = { TextButton(onClick = { revoke = null }) { Text("Keep access") } }
+        )
+    }
     var tab by remember { mutableStateOf("LIST") }
+    var editing by remember { mutableStateOf<ProfileDto?>(null) }
     var showCreateSheet by remember { mutableStateOf(false) }
 
     val summaries = uiState.riderFinanceSummaries
@@ -216,10 +237,11 @@ fun AdminRidersScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
+                                    TextButton(onClick = { editing = rf.profile }) { Text("Edit") }
                                     TextButton(onClick = { onSetRiderActive(rf.profile.id, !rf.profile.isActive) }) {
                                         Text(if (rf.profile.isActive) "Deactivate" else "Activate", color = CoreColors.Red)
                                     }
-                                    TextButton(onClick = { onRemoveRiderAccess(rf.profile.id) }) {
+                                    TextButton(onClick = { revoke = rf.profile }) {
                                         Text("Revoke Access", color = CoreColors.RedDark)
                                     }
                                 }
@@ -231,41 +253,43 @@ fun AdminRidersScreen(
         }
     }
 
-    if (showCreateSheet) {
-        var name by remember { mutableStateOf("") }
+    if (showCreateSheet || editing != null) {
+        val rider = editing
+        val close = { showCreateSheet = false; editing = null }
+        var name by remember { mutableStateOf(rider?.fullName.orEmpty()) }
         var email by remember { mutableStateOf("") }
         var password by remember { mutableStateOf("") }
-        var phone by remember { mutableStateOf("") }
-        var vehicle by remember { mutableStateOf("") }
+        var phone by remember { mutableStateOf(rider?.phone.orEmpty()) }
+        var vehicle by remember { mutableStateOf(rider?.vehicleInfo.orEmpty()) }
 
-        ModalBottomSheet(onDismissRequest = { showCreateSheet = false }) {
+        ModalBottomSheet(onDismissRequest = close) {
             Column(
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .navigationBarsPadding()
+                    .imePadding().verticalScroll(rememberScrollState())
                     .padding(horizontal = 18.dp)
                     .padding(bottom = 24.dp)
             ) {
-                Text("Create Delivery Partner Account", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold))
-                Text("Provisioned server-side via Supabase Edge Function `manage-rider`.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (rider == null) "Create Delivery Partner Account" else "Edit Delivery Partner", style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold))
+                Text(rider?.email ?: "Use a unique email and share the initial password securely.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 OutlinedTextField(value = name, onValueChange = { name = it }, label = { Text("Full Name *") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Rider Email *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Initial Password (min 6) *") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (rider == null) OutlinedTextField(value = email, onValueChange = { email = it }, label = { Text("Rider Email *") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), singleLine = true, modifier = Modifier.fillMaxWidth())
+                if (rider == null) OutlinedTextField(value = password, onValueChange = { password = it }, label = { Text("Initial Password (min 8) *") }, visualTransformation = PasswordVisualTransformation(), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = phone, onValueChange = { phone = it.filter(Char::isDigit).take(10) }, label = { Text("10-Digit Phone") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(value = vehicle, onValueChange = { vehicle = it }, label = { Text("Vehicle Info (e.g. Bike UP-93)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
 
                 Button(
-                    enabled = !uiState.isBusyAction && name.isNotBlank() && email.contains("@") && password.length >= 6,
+                    enabled = !uiState.isBusyAction && name.isNotBlank() && (rider != null || (email.contains("@") && password.length >= 8)) && phone.matches(Regex("[0-9]{10}")),
                     onClick = {
-                        onCreateRider(name, email, password, phone, vehicle) {
-                            showCreateSheet = false
-                        }
+                        if (rider == null) onCreateRider(name, email, password, phone, vehicle, close)
+                        else onUpdateRider(rider.id, name, phone, vehicle, close)
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = CoreColors.Red),
                     modifier = Modifier.fillMaxWidth().height(48.dp)
                 ) {
-                    Text("Create Rider Account")
+                    Text(if (rider == null) "Create Rider Account" else "Save changes")
                 }
             }
         }

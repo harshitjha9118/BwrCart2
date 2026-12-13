@@ -25,11 +25,22 @@ private val Context.ecosystemAuthDataStore: DataStore<Preferences> by preference
     name = "bwrcart_encrypted_session_v1"
 )
 
+interface SessionStore {
+    val sessionFlow: Flow<AuthSession>
+    val fcmTokenFlow: Flow<String?>
+    val darkModeFlow: Flow<Boolean>
+    suspend fun currentSession(): AuthSession = sessionFlow.first()
+    suspend fun saveSession(session: AuthSession)
+    suspend fun clearSession()
+    suspend fun saveFcmToken(token: String)
+    suspend fun setDarkMode(enabled: Boolean)
+}
+
 /**
  * Encrypts sensitive JWT access & refresh tokens using Android Keystore AES-256-GCM
  * before persisting in Jetpack DataStore Preferences.
  */
-class SecureSessionStorage(private val context: Context, keyAliasSuffix: String) {
+class SecureSessionStorage(private val context: Context, keyAliasSuffix: String) : SessionStore {
 
     private val keyAlias = "bwrcart_aes_key_$keyAliasSuffix"
 
@@ -49,7 +60,7 @@ class SecureSessionStorage(private val context: Context, keyAliasSuffix: String)
         val SOUND_ENABLED = booleanPreferencesKey("sound_enabled")
     }
 
-    val sessionFlow: Flow<AuthSession> = context.ecosystemAuthDataStore.data.map { prefs ->
+    override val sessionFlow: Flow<AuthSession> = context.ecosystemAuthDataStore.data.map { prefs ->
         AuthSession(
             userId = prefs[Keys.USER_ID].orEmpty(),
             role = UserRole.fromDb(prefs[Keys.ROLE]),
@@ -64,7 +75,7 @@ class SecureSessionStorage(private val context: Context, keyAliasSuffix: String)
         )
     }
 
-    val darkModeFlow: Flow<Boolean> = context.ecosystemAuthDataStore.data.map { prefs ->
+    override val darkModeFlow: Flow<Boolean> = context.ecosystemAuthDataStore.data.map { prefs ->
         prefs[Keys.DARK_MODE] ?: false
     }
 
@@ -72,13 +83,13 @@ class SecureSessionStorage(private val context: Context, keyAliasSuffix: String)
         prefs[Keys.SOUND_ENABLED] ?: true
     }
 
-    val fcmTokenFlow: Flow<String?> = context.ecosystemAuthDataStore.data.map { prefs ->
+    override val fcmTokenFlow: Flow<String?> = context.ecosystemAuthDataStore.data.map { prefs ->
         prefs[Keys.FCM_TOKEN]
     }
 
-    suspend fun currentSession(): AuthSession = sessionFlow.first()
+    override suspend fun currentSession(): AuthSession = sessionFlow.first()
 
-    suspend fun saveSession(session: AuthSession) {
+    override suspend fun saveSession(session: AuthSession) {
         context.ecosystemAuthDataStore.edit { prefs ->
             prefs[Keys.USER_ID] = session.userId
             prefs[Keys.ROLE] = session.role?.dbValue.orEmpty()
@@ -97,7 +108,7 @@ class SecureSessionStorage(private val context: Context, keyAliasSuffix: String)
         }
     }
 
-    suspend fun clearSession() {
+    override suspend fun clearSession() {
         context.ecosystemAuthDataStore.edit { prefs ->
             prefs.remove(Keys.USER_ID)
             prefs.remove(Keys.ROLE)
@@ -112,7 +123,7 @@ class SecureSessionStorage(private val context: Context, keyAliasSuffix: String)
         }
     }
 
-    suspend fun saveFcmToken(token: String) {
+    override suspend fun saveFcmToken(token: String) {
         context.ecosystemAuthDataStore.edit { it[Keys.FCM_TOKEN] = token }
     }
 
@@ -120,7 +131,7 @@ class SecureSessionStorage(private val context: Context, keyAliasSuffix: String)
         context.ecosystemAuthDataStore.edit { it.remove(Keys.FCM_TOKEN) }
     }
 
-    suspend fun setDarkMode(enabled: Boolean) {
+    override suspend fun setDarkMode(enabled: Boolean) {
         context.ecosystemAuthDataStore.edit { it[Keys.DARK_MODE] = enabled }
     }
 
@@ -128,6 +139,7 @@ class SecureSessionStorage(private val context: Context, keyAliasSuffix: String)
         context.ecosystemAuthDataStore.edit { it[Keys.SOUND_ENABLED] = enabled }
     }
 
+    @Synchronized
     private fun getOrCreateKey(): SecretKey? = runCatching {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(keyAlias, null) as? SecretKey) ?: run {
@@ -147,7 +159,7 @@ class SecureSessionStorage(private val context: Context, keyAliasSuffix: String)
 
     private fun encrypt(plain: String): String {
         if (plain.isEmpty()) return ""
-        val key = getOrCreateKey() ?: return ""
+        val key = checkNotNull(getOrCreateKey()) { "Android Keystore unavailable" }
         return runCatching {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key)
@@ -157,7 +169,7 @@ class SecureSessionStorage(private val context: Context, keyAliasSuffix: String)
             System.arraycopy(iv, 0, combined, 0, iv.size)
             System.arraycopy(encrypted, 0, combined, iv.size, encrypted.size)
             Base64.encodeToString(combined, Base64.NO_WRAP)
-        }.getOrDefault("")
+        }.getOrThrow()
     }
 
     private fun decrypt(encoded: String): String {

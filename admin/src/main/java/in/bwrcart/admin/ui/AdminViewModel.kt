@@ -165,7 +165,7 @@ class AdminViewModel(
 ) : ViewModel() {
 
     val session: StateFlow<AuthSession> = repository.sessionFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AuthSession())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AuthSession())
 
     val isOnlineNetwork: StateFlow<Boolean> = networkMonitor.observeOnline()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), true)
@@ -179,9 +179,11 @@ class AdminViewModel(
     val messages = _messages.asSharedFlow()
 
     private var pollingJob: Job? = null
-    private var knownOrderIds: Set<String> = emptySet()
+    private var realtimeJob: Job? = null
+    private var syncJob: Job? = null
+    private var knownOrderIds: Set<String>? = null
 
-    fun verifySessionOnLaunch(onResult: (Boolean) -> Unit) {
+    fun verifySessionOnLaunch(onRetryNeeded: (String) -> Unit, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
             when (val res = repository.verifyActiveAdminSession()) {
                 is ApiResult.Success -> {
@@ -189,6 +191,10 @@ class AdminViewModel(
                     onResult(true)
                 }
                 is ApiResult.Error -> {
+                    if (!res.isAuthError && isConfigured) {
+                        onRetryNeeded(res.message)
+                        return@launch
+                    }
                     pollingJob?.cancel()
                     onResult(false)
                 }
@@ -231,13 +237,14 @@ class AdminViewModel(
     }
 
     fun syncNow(initial: Boolean = false) {
-        viewModelScope.launch {
+        syncJob?.cancel()
+        syncJob = viewModelScope.launch {
             if (initial) _uiState.update { it.copy(isLoading = true, syncError = null) }
             when (val res = repository.syncAllAdminData()) {
                 is ApiResult.Success -> {
                     val snap = res.data
                     val newIds = snap.orders.map { it.id }.toSet()
-                    if (knownOrderIds.isNotEmpty() && (newIds - knownOrderIds).isNotEmpty() && _uiState.value.newOrderSoundEnabled) {
+                    if (knownOrderIds != null && (newIds - knownOrderIds.orEmpty()).isNotEmpty() && _uiState.value.newOrderSoundEnabled) {
                         playNewOrderChime()
                         emitMessage("New Barua Sagar order received!")
                     }
@@ -268,6 +275,8 @@ class AdminViewModel(
 
     private fun startPolling() {
         pollingJob?.cancel()
+        realtimeJob?.cancel()
+        realtimeJob = viewModelScope.launch { repository.orderChanges.collect { syncNow() } }
         pollingJob = viewModelScope.launch {
             syncNow(initial = true)
             while (true) {
@@ -317,22 +326,28 @@ class AdminViewModel(
             if (logoBytes != null) {
                 val up = repository.uploadImage("product-images", "shops/logo_${UUID.randomUUID()}.jpg", logoBytes, "image/jpeg")
                 if (up is ApiResult.Success) finalLogo = up.data
-                else if (up is ApiResult.Error) emitMessage("Logo upload failed: ${up.message}")
+                else if (up is ApiResult.Error) {
+                    _uiState.update { it.copy(isBusyAction = false) }
+                    emitMessage("Logo upload failed: ${up.message}")
+                    return@launch
+                }
             }
             if (coverBytes != null) {
                 val up = repository.uploadImage("product-images", "shops/cover_${UUID.randomUUID()}.jpg", coverBytes, "image/jpeg")
                 if (up is ApiResult.Success) finalCover = up.data
-                else if (up is ApiResult.Error) emitMessage("Cover upload failed: ${up.message}")
+                else if (up is ApiResult.Error) {
+                    _uiState.update { it.copy(isBusyAction = false) }
+                    emitMessage("Cover upload failed: ${up.message}")
+                    return@launch
+                }
             }
             val payload = mapOf(
                 "name" to name.trim(),
                 "category" to category,
                 "address" to address.trim(),
-                "pickup_lat" to lat,
-                "pickup_lng" to lng,
                 "active" to (isActive && isOpen),
                 "image_url" to (finalCover ?: finalLogo)
-            )
+            ) + if (lat.isFinite() && lng.isFinite()) mapOf("pickup_lat" to lat, "pickup_lng" to lng) else emptyMap()
             val res = repository.saveShop(shopId, payload)
             _uiState.update { it.copy(isBusyAction = false) }
             when (res) {
@@ -350,19 +365,7 @@ class AdminViewModel(
         viewModelScope.launch {
             when (val res = repository.saveShop(shop.id, mapOf("active" to !shop.isActive))) {
                 is ApiResult.Success -> {
-                    emitMessage("${shop.name} marked ${if (!shop.isOpen) "Open" else "Closed"}")
-                    syncNow()
-                }
-                is ApiResult.Error -> emitMessage(res.message)
-            }
-        }
-    }
-
-    fun deactivateShop(shop: ShopDto) {
-        viewModelScope.launch {
-            when (val res = repository.saveShop(shop.id, mapOf("active" to !shop.isActive))) {
-                is ApiResult.Success -> {
-                    emitMessage("${shop.name} ${if (!shop.isActive) "activated" else "deactivated"}")
+                    emitMessage("${shop.name} marked ${if (!shop.isActive) "Open" else "Closed"}")
                     syncNow()
                 }
                 is ApiResult.Error -> emitMessage(res.message)
@@ -392,7 +395,11 @@ class AdminViewModel(
             if (imageBytes != null) {
                 val up = repository.uploadImage("product-images", "products/prod_${UUID.randomUUID()}.jpg", imageBytes, "image/jpeg")
                 if (up is ApiResult.Success) finalImage = up.data
-                else if (up is ApiResult.Error) emitMessage("Photo upload failed: ${up.message}")
+                else if (up is ApiResult.Error) {
+                    _uiState.update { it.copy(isBusyAction = false) }
+                    emitMessage("Photo upload failed: ${up.message}")
+                    return@launch
+                }
             }
             val payload = mapOf(
                 "shop_id" to shopId,
@@ -453,11 +460,13 @@ class AdminViewModel(
         }
     }
 
-    fun cancelOrderAdmin(orderId: String) {
+    fun cancelOrderAdmin(orderId: String) = advanceOrder(orderId, "cancelled")
+
+    fun advanceOrder(orderId: String, status: String) {
         viewModelScope.launch {
-            when (val res = repository.updateOrderStatusAdmin(orderId, "cancelled")) {
+            when (val res = repository.updateOrderStatusAdmin(orderId, status)) {
                 is ApiResult.Success -> {
-                    emitMessage("Order #${orderId.take(8)} cancelled by admin")
+                    emitMessage("Order #${orderId.take(8)} updated to $status")
                     syncNow()
                 }
                 is ApiResult.Error -> emitMessage(res.message)
@@ -539,7 +548,7 @@ class AdminViewModel(
             )
             when (res) {
                 is ApiResult.Success -> {
-                    emitMessage("Rider access permanently revoked")
+                    emitMessage("Rider access revoked")
                     syncNow()
                 }
                 is ApiResult.Error -> emitMessage(res.message)
@@ -557,7 +566,6 @@ class AdminViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isBusyAction = true) }
             val res = repository.recordRiderPayout(
-                idempotencyKey = UUID.randomUUID().toString(),
                 riderId = riderSummary.profile.id,
                 amountInr = amountInr,
                 ref = ref.trim()
@@ -582,7 +590,6 @@ class AdminViewModel(
         viewModelScope.launch {
             _uiState.update { it.copy(isBusyAction = true) }
             val res = repository.recordCodDeposit(
-                idempotencyKey = UUID.randomUUID().toString(),
                 riderId = riderSummary.profile.id,
                 amountInr = amountInr,
                 ref = ref.trim()
@@ -668,8 +675,10 @@ class AdminViewModel(
     fun signOut(onSignedOut: () -> Unit) {
         viewModelScope.launch {
             pollingJob?.cancel()
+            realtimeJob?.cancel()
+            syncJob?.cancel()
             repository.signOutAdmin()
-            knownOrderIds = emptySet()
+            knownOrderIds = null
             _uiState.value = AdminUiState()
             emitMessage("Signed out from BwrCart Admin")
             onSignedOut()

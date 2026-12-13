@@ -137,6 +137,7 @@ fun BwrCartApp(
     val authLoading by viewModel.authLoading.collectAsStateWithLifecycle()
     val detectingGps by viewModel.detectingGps.collectAsStateWithLifecycle()
 
+    `in`.bwrcart.core.ui.RequestOrderNotifications(userSession.isLoggedIn)
     val totalCartItems = remember(cartItems) { cartItems.sumOf { it.quantity } }
     val cartSubtotal = remember(cartItems) { cartItems.sumOf { it.lineTotalInr } }
 
@@ -148,13 +149,22 @@ fun BwrCartApp(
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentRoute = navBackStackEntry?.destination?.route
+    LaunchedEffect(Unit) {
+        viewModel.notificationOrders.collect { id ->
+            navController.navigate(Routes.orderTracking(id)) { launchSingleTop = true }
+        }
+    }
     var locationPromptShown by rememberSaveable { mutableStateOf(false) }
     var showLocationPrompt by rememberSaveable { mutableStateOf(false) }
+    val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(currentRoute, activeAddress, savedAddresses) {
         if (currentRoute == Routes.EXPLORE && activeAddress == null && savedAddresses.isEmpty() && !locationPromptShown) {
             kotlinx.coroutines.delay(700)
             locationPromptShown = true
-            showLocationPrompt = true
+            if (androidx.core.content.ContextCompat.checkSelfPermission(context, android.Manifest.permission.ACCESS_FINE_LOCATION)
+                == android.content.pm.PackageManager.PERMISSION_GRANTED) {
+                navController.navigate(Routes.LOCATION)
+            } else showLocationPrompt = true
         }
     }
     if (showLocationPrompt && currentRoute == Routes.EXPLORE) {
@@ -170,11 +180,14 @@ fun BwrCartApp(
             }
         }
     }
+    LaunchedEffect(currentRoute) {
+        if (currentRoute == Routes.ORDERS) viewModel.refreshOrders()
+    }
     val showBottomBar = currentRoute in setOf(Routes.EXPLORE, Routes.CART, Routes.ORDERS, Routes.PROFILE)
 
     fun navigateToTab(route: String) {
         navController.navigate(route) {
-            popUpTo(navController.graph.findStartDestination().id) {
+            popUpTo(Routes.EXPLORE) {
                 saveState = true
             }
             launchSingleTop = true
@@ -372,19 +385,21 @@ fun BwrCartApp(
                 }
 
                 composable(Routes.CART) {
-                    CartScreen(
-                        cartItems = cartItems,
-                        deliveryFeeInr = storefrontConfig.deliveryFeeInr,
-                        onUpdateQuantity = viewModel::updateCartQuantity,
-                        onRemoveItem = viewModel::removeCartItem,
-                        onAddMoreFromStore = { storeId -> navController.navigate(Routes.storeDetail(storeId)) },
-                        onBrowseExplore = { navigateToTab(Routes.EXPLORE) },
-                        onProceedToCheckout = {
-                            viewModel.refreshCheckoutSessionKey()
-                            navController.navigate(Routes.CHECKOUT)
-                        },
-                        bottomContentPadding = innerPadding.calculateBottomPadding()
-                    )
+                    Box(Modifier.padding(bottom = innerPadding.calculateBottomPadding())) {
+                        CartScreen(
+                            cartItems = cartItems,
+                            dietaryLabels = remember(products) { products.associate { it.id to it.isVeg } },
+                            deliveryFeeInr = storefrontConfig.deliveryFeeInr,
+                            onUpdateQuantity = viewModel::updateCartQuantity,
+                            onRemoveItem = viewModel::removeCartItem,
+                            onAddMoreFromStore = { storeId -> navController.navigate(Routes.storeDetail(storeId)) },
+                            onBrowseExplore = { navigateToTab(Routes.EXPLORE) },
+                            onProceedToCheckout = {
+                                navController.navigate(Routes.CHECKOUT) { launchSingleTop = true }
+                            },
+                            bottomContentPadding = 0.dp
+                        )
+                    }
                 }
 
                 composable(Routes.CHECKOUT) {
@@ -396,7 +411,7 @@ fun BwrCartApp(
                         storefrontConfig = storefrontConfig,
                         isSubmitting = isSubmittingOrder,
                         onBack = { navController.popBackStack() },
-                        onOpenAuth = { navController.navigate(Routes.AUTH) },
+                        onOpenAuth = { navController.navigate(Routes.AUTH) { launchSingleTop = true } },
                         onChangeAddress = { navController.navigate(Routes.LOCATION) },
                         onSubmitOrder = viewModel::submitOrder,
                         onTrackOrder = { orderId ->
@@ -417,7 +432,7 @@ fun BwrCartApp(
                         orders = orders,
                         isLoggedIn = userSession.isLoggedIn,
                         onRefreshOrders = viewModel::refreshOrders,
-                        onOpenAuth = { navController.navigate(Routes.AUTH) },
+                        onOpenAuth = { navController.navigate(Routes.AUTH) { launchSingleTop = true } },
                         onTrackOrder = { orderId -> navController.navigate(Routes.orderTracking(orderId)) },
                         onReorder = { order ->
                             viewModel.reorder(order) {
@@ -434,13 +449,17 @@ fun BwrCartApp(
                     arguments = listOf(navArgument("orderId") { type = NavType.StringType })
                 ) { backStackEntry ->
                     val orderId = backStackEntry.arguments?.getString("orderId").orEmpty()
+                    androidx.compose.runtime.DisposableEffect(orderId) {
+                        onDispose { viewModel.stopTracking(orderId) }
+                    }
                     val currentOrder = trackedOrder?.takeIf { it.id == orderId }
                         ?: orders.firstOrNull { it.id == orderId }
 
                     OrderTrackingScreen(
                         orderId = orderId,
                         order = currentOrder,
-                        liveRider = trackedRider,
+                        liveRider = trackedRider.takeIf { trackedOrder?.id == orderId },
+                        deliveryCode = viewModel.deliveryCode.collectAsStateWithLifecycle().value.takeIf { trackedOrder?.id == orderId },
                         boundaryPolygon = storefrontConfig.boundaryPolygon,
                         onBack = { navController.popBackStack() },
                         onPollTracking = viewModel::pollTrackedOrderOnce,
@@ -460,7 +479,7 @@ fun BwrCartApp(
                         notificationPrefs = notificationPrefs,
                         savedAddressCount = savedAddresses.size,
                         orderCount = orders.size,
-                        onOpenAuth = { navController.navigate(Routes.AUTH) },
+                        onOpenAuth = { navController.navigate(Routes.AUTH) { launchSingleTop = true } },
                         onUpdateProfile = viewModel::updateProfile,
                         onOpenAddresses = { navController.navigate(Routes.LOCATION) },
                         onOpenOrders = { navigateToTab(Routes.ORDERS) },

@@ -460,10 +460,6 @@ fun AdminSettingsScreen(
 ) {
     var deliveryFee by remember(settings) { mutableStateOf(settings.deliveryFeeInr.toString()) }
     var riderEarning by remember(settings) { mutableStateOf(settings.riderEarningInr.toString()) }
-    var openHour by remember(settings) { mutableStateOf(settings.openHourIst.toString()) }
-    var closeHour by remember(settings) { mutableStateOf(settings.closeHourIst.toString()) }
-    var supportPhone by remember(settings) { mutableStateOf(settings.supportPhone) }
-    var requestExpiry by remember(settings) { mutableStateOf(settings.requestExpirySeconds.toString()) }
     var accepting by remember(settings) { mutableStateOf(settings.acceptingOrders) }
 
     Column(modifier = Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -488,23 +484,15 @@ fun AdminSettingsScreen(
             }
             item { OutlinedTextField(value = deliveryFee, onValueChange = { deliveryFee = it.filter(Char::isDigit) }, label = { Text("Customer Delivery Fee (INR)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth()) }
             item { OutlinedTextField(value = riderEarning, onValueChange = { riderEarning = it.filter(Char::isDigit) }, label = { Text("Rider Earning per Delivery (INR)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth()) }
-            item { OutlinedTextField(value = openHour, onValueChange = { openHour = it.filter(Char::isDigit) }, label = { Text("Opening Hour IST (0-23, default 6)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth()) }
-            item { OutlinedTextField(value = closeHour, onValueChange = { closeHour = it.filter(Char::isDigit) }, label = { Text("Closing Hour IST (0-23, default 22)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth()) }
-            item { OutlinedTextField(value = requestExpiry, onValueChange = { requestExpiry = it.filter(Char::isDigit) }, label = { Text("Rider Dispatch Request Expiry (seconds)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), modifier = Modifier.fillMaxWidth()) }
-            item { OutlinedTextField(value = supportPhone, onValueChange = { supportPhone = it.filter(Char::isDigit).take(12) }, label = { Text("Support Phone (default 9118572113)") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Phone), modifier = Modifier.fillMaxWidth()) }
             item {
                 Button(
-                    enabled = !isBusy,
+                    enabled = !isBusy && deliveryFee.toIntOrNull() != null && riderEarning.toIntOrNull() != null,
                     onClick = {
                         onSaveSettings(
                             settings.copy(
                                 deliveryFeeInr = deliveryFee.toIntOrNull() ?: settings.deliveryFeeInr,
                                 riderEarningInr = riderEarning.toIntOrNull() ?: settings.riderEarningInr,
-                                acceptingOrders = accepting,
-                                openHourIst = (openHour.toIntOrNull() ?: 6).coerceIn(0, 23),
-                                closeHourIst = (closeHour.toIntOrNull() ?: 22).coerceIn(1, 24),
-                                supportPhone = supportPhone.ifBlank { "9118572113" },
-                                requestExpirySeconds = (requestExpiry.toIntOrNull() ?: 45).coerceIn(15, 120)
+                                acceptingOrders = accepting
                             )
                         )
                     },

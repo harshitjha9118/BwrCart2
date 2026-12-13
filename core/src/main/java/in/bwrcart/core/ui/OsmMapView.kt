@@ -61,6 +61,7 @@ fun OsmMapView(
     routePoints: List<Pair<Double, Double>> = emptyList(),
     onMapTap: ((Double, Double) -> Unit)? = null
 ) {
+    if (!centerLat.isFinite() || !centerLng.isFinite()) return
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -144,7 +145,7 @@ fun OsmMapView(
                 }
 
                 // Markers
-                markers.forEach { m ->
+                markers.filter { it.lat.isFinite() && it.lng.isFinite() }.forEach { m ->
                     val marker = Marker(view).apply {
                         position = GeoPoint(m.lat, m.lng)
                         title = m.title

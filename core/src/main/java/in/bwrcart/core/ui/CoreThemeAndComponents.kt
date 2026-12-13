@@ -202,8 +202,8 @@ fun SwipeConfirmSlider(
 ) {
     val density = LocalDensity.current
     val thumbSize = 48.dp
-    var dragOffsetPx by remember(label) { mutableFloatStateOf(0f) }
-    var triggered by remember(label) { mutableStateOf(false) }
+    var dragOffsetPx by remember(label, isLoading) { mutableFloatStateOf(0f) }
+
 
     BoxWithConstraints(
         modifier = modifier
@@ -248,19 +248,15 @@ fun SwipeConfirmSlider(
                     .offset { IntOffset(dragOffsetPx.roundToInt(), 0) }
                     .size(thumbSize)
                     .draggable(
-                        enabled = enabled && !triggered,
+                        enabled = enabled,
                         orientation = Orientation.Horizontal,
                         state = rememberDraggableState { delta ->
                             dragOffsetPx = (dragOffsetPx + delta).coerceIn(0f, maxDragPx)
                         },
                         onDragStopped = {
-                            if (dragOffsetPx >= maxDragPx * 0.78f && !triggered) {
-                                triggered = true
-                                dragOffsetPx = maxDragPx
-                                onConfirmed()
-                            } else {
-                                dragOffsetPx = 0f
-                            }
+                            val confirmed = dragOffsetPx >= maxDragPx * 0.78f
+                            dragOffsetPx = 0f
+                            if (confirmed) onConfirmed()
                         }
                     )
             ) {

@@ -51,7 +51,7 @@ data class PartnerUiState(
 ) {
     val activeOrder: OrderDto?
         get() = myOrders.firstOrNull {
-            it.status.lowercase() in setOf("assigned", "arrived_shop", "picked_up")
+            it.inProgress
         }
 
     val deliveredOrders: List<OrderDto>
@@ -101,7 +101,7 @@ class PartnerViewModel(
 ) : ViewModel() {
 
     val session: StateFlow<AuthSession> = repository.sessionFlow
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), AuthSession())
+        .stateIn(viewModelScope, SharingStarted.Eagerly, AuthSession())
 
     val isDarkMode: StateFlow<Boolean> = repository.darkModeFlow
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
@@ -117,19 +117,25 @@ class PartnerViewModel(
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages = _messages.asSharedFlow()
 
-    private val dismissedOfferIds = mutableSetOf<String>()
+    private var syncJob: Job? = null
     private var countdownJob: Job? = null
     private var onlineTimerJob: Job? = null
     private var pollingJob: Job? = null
+    private var realtimeJob: Job? = null
 
-    fun verifySessionOnLaunch(onResult: (Boolean) -> Unit) {
+    fun verifySessionOnLaunch(onRetryNeeded: (String) -> Unit, onResult: (Boolean) -> Unit) {
         viewModelScope.launch {
             when (val res = repository.verifyActiveRiderSession()) {
                 is ApiResult.Success -> {
+                    _uiState.update { it.copy(isOnlineDuty = RiderLocationService.running) }
                     startRealtimePollingLoop(res.data.userId)
                     onResult(true)
                 }
                 is ApiResult.Error -> {
+                    if (!res.isAuthError && isConfigured) {
+                        onRetryNeeded(res.message)
+                        return@launch
+                    }
                     stopAllActiveServices()
                     onResult(false)
                 }
@@ -145,6 +151,7 @@ class PartnerViewModel(
             _uiState.update { it.copy(isAuthLoading = false) }
             when (res) {
                 is ApiResult.Success -> {
+                    _uiState.update { it.copy(isOnlineDuty = RiderLocationService.running) }
                     startRealtimePollingLoop(res.data.userId)
                     emitMessage("Welcome, ${res.data.fullName.ifBlank { "Partner" }}")
                     onSuccess()
@@ -183,11 +190,14 @@ class PartnerViewModel(
         viewModelScope.launch {
             if (goOnline) {
                 val loc = locationHelper.fetchCurrentGpsLocation()
+                if (loc == null) {
+                    emitMessage("Turn on GPS and wait for a location fix before going online.")
+                    return@launch
+                }
                 val res = repository.reportRiderStatus(
                     isOnline = true,
-                    lat = loc?.latitude,
-                    lng = loc?.longitude,
-                    accuracy = loc?.accuracy
+                    lat = loc.latitude,
+                    lng = loc.longitude
                 )
                 when (res) {
                     is ApiResult.Success -> {
@@ -196,13 +206,9 @@ class PartnerViewModel(
                         _uiState.update {
                             it.copy(
                                 isOnlineDuty = true,
-                                riderLat = loc?.latitude ?: it.riderLat,
-                                riderLng = loc?.longitude ?: it.riderLng,
-                                gpsStatusText = if (loc != null) {
-                                    "Live GPS active (${String.format("%.4f", loc.latitude)}, ${String.format("%.4f", loc.longitude)})"
-                                } else {
-                                    "Online • Acquiring high-accuracy GPS fix…"
-                                }
+                                riderLat = loc.latitude,
+                                riderLng = loc.longitude,
+                                gpsStatusText = "Live GPS active"
                             )
                         }
                         syncNow()
@@ -219,8 +225,9 @@ class PartnerViewModel(
                 alertManager.stopAlertImmediately()
                 countdownJob?.cancel()
                 onlineTimerJob?.cancel()
+                syncJob?.cancel()
                 RiderLocationService.stop(appContext)
-                repository.reportRiderStatus(isOnline = false, lat = _uiState.value.riderLat, lng = _uiState.value.riderLng)
+                val offline = repository.reportRiderStatus(false, null, null)
                 _uiState.update {
                     it.copy(
                         isOnlineDuty = false,
@@ -229,34 +236,21 @@ class PartnerViewModel(
                         gpsStatusText = "Offline • GPS tracking paused"
                     )
                 }
-                emitMessage("You are now OFFLINE")
+                emitMessage(if (offline is ApiResult.Error) "GPS stopped. Server offline update pending expiry." else "You are now OFFLINE")
             }
         }
     }
 
     fun syncNow() {
         val riderId = session.value.userId
-        if (riderId.isBlank()) return
-        viewModelScope.launch {
+        if (riderId.isBlank() || syncJob?.isActive == true || _uiState.value.isRespondingOffer) return
+        syncJob = viewModelScope.launch {
             _uiState.update { it.copy(isLoading = it.myOrders.isEmpty(), syncError = null) }
-            // Refresh GPS fix if permitted
-            if (_uiState.value.isOnlineDuty && locationHelper.hasLocationPermission()) {
-                locationHelper.fetchCurrentGpsLocation()?.let { loc ->
-                    _uiState.update {
-                        it.copy(
-                            riderLat = loc.latitude,
-                            riderLng = loc.longitude,
-                            gpsStatusText = "GPS active (${String.format("%.4f", loc.latitude)}, ${String.format("%.4f", loc.longitude)})"
-                        )
-                    }
-                }
-            }
-
             when (val res = repository.syncPartnerDashboard(riderId, _uiState.value.isOnlineDuty)) {
                 is ApiResult.Success -> {
                     val snap = res.data
                     val active = snap.myOrders.firstOrNull {
-                        it.status.lowercase() in setOf("assigned", "arrived_shop", "picked_up")
+                        it.inProgress
                     }
                     val currentPopup = _uiState.value.incomingOfferPopup
                     val stillValidPopup = currentPopup?.takeIf { popup ->
@@ -270,8 +264,8 @@ class PartnerViewModel(
 
                     val nextOfferToPop = if (stillValidPopup != null) {
                         stillValidPopup
-                    } else if (active == null && _uiState.value.isOnlineDuty) {
-                        snap.availableOffers.firstOrNull { it.id !in dismissedOfferIds }
+                    } else if (active == null && (_uiState.value.isOnlineDuty || snap.availableOffers.any { it.needsResponse })) {
+                        snap.availableOffers.firstOrNull()
                     } else {
                         null
                     }
@@ -280,6 +274,8 @@ class PartnerViewModel(
                         it.copy(
                             isLoading = false,
                             myOrders = snap.myOrders,
+                            riderLat = snap.riderLive?.latitude ?: it.riderLat,
+                            riderLng = snap.riderLive?.longitude ?: it.riderLng,
                             availableOffers = if (active == null) snap.availableOffers else emptyList(),
                             incomingOfferPopup = nextOfferToPop,
                             settlements = snap.settlements,
@@ -312,63 +308,53 @@ class PartnerViewModel(
                 remaining -= 1
                 _uiState.update { it.copy(incomingCountdownSec = remaining) }
             }
-            // Expired: stop sound immediately and dismiss so backend can reoffer to other riders
             alertManager.stopAlertImmediately()
-            dismissedOfferIds.add(offer.id)
             _uiState.update { it.copy(incomingOfferPopup = null) }
-            emitMessage("Delivery request expired and returned to dispatch pool.")
-        }
-    }
-
-    fun acceptOrder(orderId: String, onAccepted: () -> Unit = {}) {
-        if (_uiState.value.isRespondingOffer) return
-        alertManager.stopAlertImmediately()
-        countdownJob?.cancel()
-        viewModelScope.launch {
-            _uiState.update { it.copy(isRespondingOffer = true) }
-            val res = repository.respondToDeliveryOffer(orderId = orderId, accept = true)
-            _uiState.update { it.copy(isRespondingOffer = false, incomingOfferPopup = null) }
-            when (res) {
-                is ApiResult.Success -> {
-                    emitMessage("Order accepted! Proceed to pickup shop.")
-                    syncNow()
-                    onAccepted()
-                }
-                is ApiResult.Error -> {
-                    dismissedOfferIds.add(orderId)
-                    emitMessage(res.message)
-                    syncNow()
-                }
-            }
-        }
-    }
-
-    fun rejectOrder(orderId: String) {
-        if (_uiState.value.isRespondingOffer) return
-        alertManager.stopAlertImmediately()
-        countdownJob?.cancel()
-        dismissedOfferIds.add(orderId)
-        viewModelScope.launch {
-            _uiState.update { it.copy(isRespondingOffer = true, incomingOfferPopup = null) }
-            val res = repository.respondToDeliveryOffer(orderId = orderId, accept = false)
-            _uiState.update { it.copy(isRespondingOffer = false) }
-            when (res) {
-                is ApiResult.Success -> emitMessage("Order declined and reoffered to other online riders.")
-                is ApiResult.Error -> emitMessage(res.message)
-            }
+            // Timeout is not a decline. Recheck eligibility before ringing again.
+            delay(3_000)
             syncNow()
         }
     }
 
-    fun advanceActiveOrder(orderId: String, nextStatus: String, onCompleted: (OrderDto) -> Unit = {}) {
+    fun acceptOrder(orderId: String, onAccepted: () -> Unit = {}) = respond(orderId, true, onAccepted)
+    fun rejectOrder(orderId: String) = respond(orderId, false) {}
+
+    private fun respond(orderId: String, accept: Boolean, onAccepted: () -> Unit) {
+        if (_uiState.value.isRespondingOffer) return
+        val offer = _uiState.value.availableOffers.firstOrNull { it.id == orderId } ?: return
+        syncJob?.cancel()
+        countdownJob?.cancel()
+        alertManager.stopAlertImmediately()
+        viewModelScope.launch {
+            _uiState.update { it.copy(isRespondingOffer = true) }
+            val result = repository.respondToDeliveryOffer(offer, accept)
+            _uiState.update { it.copy(isRespondingOffer = false, incomingOfferPopup = null, availableOffers = emptyList()) }
+            syncNow()
+            when (result) {
+                is ApiResult.Error -> emitMessage(result.message)
+                is ApiResult.Success -> {
+                    androidx.core.app.NotificationManagerCompat.from(appContext).cancel(orderId.hashCode())
+                    if (accept) {
+                        syncJob?.join()
+                        if (_uiState.value.activeOrder?.id == orderId) onAccepted()
+                        else emitMessage("Accepted. Refresh to load pickup details.")
+                    } else emitMessage("Request declined")
+                }
+            }
+        }
+    }
+
+    fun advanceActiveOrder(orderId: String, nextStatus: String, code: String = "", onCompleted: (OrderDto) -> Unit = {}) {
         if (_uiState.value.isAdvancingOrder) return
         viewModelScope.launch {
             _uiState.update { it.copy(isAdvancingOrder = true) }
-            val res = repository.advanceOrderStatus(orderId, nextStatus)
+            val res = repository.advanceOrderStatus(orderId, nextStatus, code)
             _uiState.update { it.copy(isAdvancingOrder = false) }
             when (res) {
                 is ApiResult.Success -> {
+                    syncJob?.cancel()
                     val updated = res.data
+                    _uiState.update { state -> state.copy(myOrders = state.myOrders.map { if (it.id == orderId) updated else it }) }
                     if (nextStatus.equals("delivered", ignoreCase = true)) {
                         _uiState.update { it.copy(completedDeliveryCelebration = updated) }
                         onCompleted(updated)
@@ -394,6 +380,7 @@ class PartnerViewModel(
     fun signOut(onSignedOut: () -> Unit) {
         viewModelScope.launch {
             stopAllActiveServices()
+            realtimeJob?.cancel()
             repository.signOutRider()
             _uiState.value = PartnerUiState()
             emitMessage("Signed out securely")
@@ -403,10 +390,12 @@ class PartnerViewModel(
 
     private fun startRealtimePollingLoop(riderId: String) {
         pollingJob?.cancel()
+        realtimeJob?.cancel()
+        realtimeJob = viewModelScope.launch { repository.orderChanges.collect { syncNow() } }
         pollingJob = viewModelScope.launch {
             syncNow()
             while (true) {
-                delay(6_000L)
+                delay(if (_uiState.value.isOnlineDuty) 4_000L else 12_000L)
                 if (session.value.userId == riderId && session.value.isAuthenticated) {
                     syncNow()
                 } else {
@@ -431,6 +420,7 @@ class PartnerViewModel(
         countdownJob?.cancel()
         onlineTimerJob?.cancel()
         pollingJob?.cancel()
+        syncJob?.cancel()
         RiderLocationService.stop(appContext)
     }
 
